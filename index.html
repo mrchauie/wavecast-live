@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>WaveCast Live — Instant Browser-to-Phone Audio Broadcast</title>
+  <style>
+    :root {
+      --bg-primary: #090d16;
+      --bg-secondary: #111827;
+      --bg-card: #161f33;
+      --bg-elevated: #1e2942;
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.32);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent-blue: #38bdf8;
+      --accent-indigo: #6366f1;
+      --accent-emerald: #10b981;
+      --accent-amber: #f59e0b;
+      --accent-rose: #f43f5e;
+      --shadow-lg: 0 20px 45px -15px rgba(0, 0, 0, 0.65);
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at top right, #172038 0%, var(--bg-primary) 55%);
+      color: var(--text-primary);
+      min-height: 100vh;
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: rgba(9, 13, 22, 0.82);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent-blue), var(--accent-indigo));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.35);
+    }
+
+    .brand-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-sub {
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .status-pill.live {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.12);
+      color: #6ee7b7;
+    }
+
+    .status-pill.live .status-dot {
+      background: var(--accent-emerald);
+      box-shadow: 0 0 10px var(--accent-emerald);
+      animation: pulseDot 1.5s infinite;
+    }
+
+    .status-pill.connecting {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fcd34d;
+    }
+
+    .status-pill.connecting .status-dot {
+      background: var(--accent-amber);
+      animation: pulseDot 1s infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.65; }
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 60px;
+    }
+
+    /* Host Console Layout */
+    .host-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 880px) {
+      .host-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+
+    .card-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      color: var(--accent-blue);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .badge.gate-open {
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .badge.gate-closed {
+      background: rgba(100, 116, 139, 0.18);
+      color: #94a3b8;
+      border-color: rgba(148, 163, 184, 0.25);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.95rem;
+      padding: 13px 20px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      box-shadow: 0 10px 25px -6px rgba(16, 185, 129, 0.5);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      box-shadow: 0 14px 30px -6px rgba(16, 185, 129, 0.65);
+    }
+
+    .btn-danger {
+      background: linear-gradient(135deg, #f43f5e, #e11d48);
+      color: #fff;
+      box-shadow: 0 10px 25px -6px rgba(244, 63, 94, 0.45);
+    }
+
+    .btn-secondary {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #273554;
+    }
+
+    .btn-sm {
+      padding: 8px 13px;
+      font-size: 0.82rem;
+      border-radius: var(--radius-sm);
+    }
+
+    .btn-block {
+      width: 100%;
+    }
+
+    /* Controls & Sliders */
+    .control-group {
+      margin-bottom: 18px;
+    }
+
+    .control-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    .control-value {
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+    }
+
+    select, input[type="text"], input[type="url"] {
+      width: 100%;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    select:focus, input[type="text"]:focus, input[type="url"]:focus {
+      border-color: var(--accent-blue);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent-blue);
+      cursor: pointer;
+      height: 6px;
+      background: var(--bg-secondary);
+      border-radius: 999px;
+    }
+
+    /* Visualizer & Meter */
+    .visualizer-box {
+      background: #070b13;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      margin-bottom: 18px;
+    }
+
+    canvas.scope-canvas {
+      width: 100%;
+      height: 110px;
+      display: block;
+      border-radius: 8px;
+    }
+
+    .meter-track {
+      height: 12px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      margin-top: 12px;
+      position: relative;
+    }
+
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981 0%, #38bdf8 65%, #f59e0b 85%, #f43f5e 100%);
+      transition: width 0.04s linear;
+    }
+
+    .dsp-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .dsp-tag {
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+      padding: 4px 9px;
+      border-radius: 6px;
+    }
+
+    /* QR Stage */
+    .qr-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      background: var(--bg-secondary);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 24px 18px;
+      min-height: 360px;
+      justify-content: center;
+    }
+
+    .qr-stage.active {
+      border-style: solid;
+      border-color: rgba(56, 189, 248, 0.4);
+      background: linear-gradient(180deg, rgba(56, 189, 248, 0.06) 0%, var(--bg-secondary) 100%);
+    }
+
+    .qr-frame {
+      background: #ffffff;
+      padding: 14px;
+      border-radius: 16px;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin: 12px 0 16px;
+    }
+
+    .qr-frame svg {
+      display: block;
+      width: 248px;
+      height: 248px;
+    }
+
+    .room-code-display {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      color: var(--accent-blue);
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 6px 16px;
+      border-radius: 10px;
+      margin: 6px 0 10px;
+    }
+
+    .share-url-box {
+      width: 100%;
+      background: #090d16;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      word-break: break-all;
+      margin-bottom: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .stat-box {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      margin-bottom: 2px;
+    }
+
+    .stat-val {
+      font-size: 1.25rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Alert / Notice Banner */
+    .notice-banner {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 0.84rem;
+      margin-bottom: 16px;
+      text-align: left;
+    }
+
+    .error-banner {
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fecdd3;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 0.84rem;
+      margin-top: 12px;
+      text-align: left;
+    }
+
+    /* Listener-Only View */
+    .listener-shell {
+      max-width: 500px;
+      margin: 24px auto 60px;
+      padding: 0 16px;
+    }
+
+    .listener-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 22px;
+      padding: 28px 22px;
+      box-shadow: var(--shadow-lg);
+      text-align: center;
+    }
+
+    .enable-audio-btn {
+      width: 100%;
+      padding: 18px 20px;
+      font-size: 1.05rem;
+      font-weight: 800;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #38bdf8, #6366f1);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      box-shadow: 0 12px 30px rgba(99, 102, 241, 0.45);
+      margin: 16px 0;
+      animation: subtleGlow 2s infinite;
+    }
+
+    @keyframes subtleGlow {
+      0%, 100% { box-shadow: 0 12px 28px rgba(99, 102, 241, 0.45); }
+      50% { box-shadow: 0 14px 36px rgba(56, 189, 248, 0.7); }
+    }
+
+    .listener-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 16px;
+      background: var(--bg-secondary);
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .action-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">W</div>
+      <div>
+        <div class="brand-title">WaveCast Live</div>
+        <div class="brand-sub" id="header-subtitle">Speaker Host Console</div>
+      </div>
+    </div>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <button type="button" id="btn-switch-listener-mode" class="btn btn-secondary btn-sm">
+        Audience / Listener Mode
+      </button>
+      <div class="status-pill" id="global-status-pill">
+        <span class="status-dot"></span>
+        <span id="global-status-text">Standby</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       VIEW 1: SPEAKER HOST CONSOLE (#view-host)
+       ========================================================= -->
+  <main id="view-host" class="container">
+    <div class="host-grid">
+
+      <!-- Left Column: Audio Capture, DSP & Visualizer -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">1. Microphone &amp; Broadcast Audio</h2>
+          <span class="badge gate-closed" id="host-gate-badge">GATED (-46 dB)</span>
+        </div>
+
+        <div id="host-iframe-mic-notice" class="notice-banner hidden">
+          Running inside an embedded frame. If your browser blocks direct microphone access, use <strong>Pop-Out Mic Bridge</strong> below.
+        </div>
+
+        <div class="control-group">
+          <label class="control-label" for="mic-device-select">
+            <span>Audio Input Device</span>
+            <button type="button" id="btn-refresh-mics" class="btn btn-secondary btn-sm">Refresh Mics</button>
+          </label>
+          <select id="mic-device-select">
+            <option value="">Default System Microphone</option>
+          </select>
+        </div>
+
+        <!-- 60fps Visualizer + Input Level Meter -->
+        <div class="visualizer-box">
+          <canvas id="host-visualizer-canvas" class="scope-canvas" width="600" height="110"></canvas>
+          <div class="meter-track" title="Live Processed Input Level">
+            <div id="host-level-fill" class="meter-fill"></div>
+          </div>
+          <div class="dsp-tags">
+            <span class="dsp-tag">AGC: OFF</span>
+            <span class="dsp-tag">HPF: 100 Hz</span>
+            <span class="dsp-tag">Gate: -46 dB</span>
+            <span class="dsp-tag" id="host-db-readout">Level: -∞ dB</span>
+          </div>
+        </div>
+
+        <!-- Sensitivity Slider (Locked 45% Default) -->
+        <div class="control-group">
+          <label class="control-label" for="mic-sensitivity-slider">
+            <span>Microphone Sensitivity (Gain)</span>
+            <span class="control-value" id="mic-sensitivity-val">45%</span>
+          </label>
+          <input type="range" id="mic-sensitivity-slider" min="0" max="150" value="45" />
+        </div>
+
+        <!-- Primary Broadcast Action Buttons -->
+        <div style="display:grid; grid-template-columns: 1fr; gap:10px; margin-top:20px;">
+          <button type="button" id="btn-go-live" class="btn btn-primary btn-block" style="font-size:1.05rem; padding:16px;">
+            GO LIVE NOW
+          </button>
+          <button type="button" id="btn-stop-live" class="btn btn-danger btn-block hidden" style="font-size:1.05rem; padding:16px;">
+            END LIVE BROADCAST
+          </button>
+          <button type="button" id="btn-mic-bridge" class="btn btn-secondary btn-block hidden">
+            Open Top-Level Mic Permission Bridge
+          </button>
+        </div>
+
+        <div id="host-error-box" class="error-banner hidden"></div>
+
+        <div class="stats-row">
+          <div class="stat-box">
+            <div class="stat-label">Connected Listeners</div>
+            <div class="stat-val" id="host-listener-count">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Broadcast Timer</div>
+            <div class="stat-val" id="host-timer">00:00</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Automatic Audience QR Stage -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">2. Audience Scan &amp; Listen QR</h2>
+          <span class="badge" id="qr-status-badge">Ready</span>
+        </div>
+
+        <div id="host-qr-stage" class="qr-stage">
+          <!-- Idle State -->
+          <div id="qr-idle-state">
+            <div style="font-size:2.4rem; margin-bottom:10px;">📱</div>
+            <h3 style="font-size:1.05rem; margin-bottom:6px;">Audience QR Code Ready</h3>
+            <p style="font-size:0.86rem; color:var(--text-secondary); max-width:300px; margin:0 auto;">
+              Click <strong>GO LIVE NOW</strong> to start your broadcast and automatically generate the iPhone &amp; Android listener QR code.
+            </p>
+          </div>
+
+          <!-- Embedded Sandbox URL Prompt (Only shown if embedded without a valid public URL) -->
+          <div id="qr-url-required-state" class="hidden" style="width:100%;">
+            <div class="room-code-display" id="sandbox-room-code-badge">------</div>
+            <h3 style="font-size:1rem; margin-bottom:6px;">Enter Your Published Page URL</h3>
+            <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">
+              This page is inside a sandboxed frame. Paste your public URL once to generate the QR code:
+            </p>
+            <input type="url" id="sandbox-public-url-input" placeholder="https://your-site.github.io/wavecast-live/" />
+            <div id="sandbox-url-warning" class="error-banner hidden"></div>
+          </div>
+
+          <!-- Live Active QR State -->
+          <div id="qr-live-state" class="hidden" style="width:100%;">
+            <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-secondary); font-weight:700;">
+              Room Code
+            </div>
+            <div class="room-code-display" id="live-room-code-text">------</div>
+
+            <div class="qr-frame" id="qr-svg-container" aria-label="Audience Listener QR Code"></div>
+
+            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:10px;">
+              Point any iPhone or Android camera at the QR code to listen live.
+            </p>
+
+            <div class="share-url-box" id="live-share-url-text"></div>
+
+            <div class="action-row">
+              <button type="button" id="btn-copy-listener-link" class="btn btn-secondary btn-sm">
+                Copy Listener Link
+              </button>
+              <button type="button" id="btn-open-listener-preview" class="btn btn-secondary btn-sm">
+                Open Listener Tab
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- =========================================================
+       VIEW 2: STRICT LISTENER-ONLY QR MODE (#view-listener)
+       Zero hosting controls present in this view.
+       ========================================================= -->
+  <main id="view-listener" class="listener-shell hidden">
+    <section class="listener-card">
+      <div class="badge" style="margin-bottom:10px;">Live Audience Receiver</div>
+      <h1 style="font-size:1.45rem; font-weight:800; margin-bottom:4px;">WaveCast Listener</h1>
+      <p style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:16px;" id="listener-room-label">
+        Connecting to broadcast room...
+      </p>
+
+      <!-- Manual Room Entry (Shown only if opened without a room code) -->
+      <div id="listener-manual-join" class="hidden" style="margin-bottom:16px; text-align:left;">
+        <label class="control-label" for="listener-room-input">Enter 6-Character Room Code</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="listener-room-input" maxlength="6" placeholder="e.g. ABC123" style="text-transform:uppercase; font-weight:700; letter-spacing:0.15em;" />
+          <button type="button" id="btn-listener-join-room" class="btn btn-primary">Join</button>
+        </div>
+      </div>
+
+      <!-- Mobile Autoplay Unlock CTA -->
+      <button type="button" id="btn-enable-listener-audio" class="enable-audio-btn">
+        TAP TO ENABLE LIVE AUDIO
+      </button>
+
+      <!-- Live Receiver Visualizer -->
+      <div class="visualizer-box" style="margin-bottom:14px;">
+        <canvas id="listener-visualizer-canvas" class="scope-canvas" width="440" height="90"></canvas>
+        <div class="meter-track">
+          <div id="listener-level-fill" class="meter-fill"></div>
+        </div>
+      </div>
+
+      <!-- Volume & Mute Controls -->
+      <div class="listener-controls">
+        <button type="button" id="btn-listener-mute" class="btn btn-secondary btn-sm">Mute</button>
+        <input type="range" id="listener-volume-slider" min="0" max="100" value="100" aria-label="Listener Volume" />
+        <span class="control-value" id="listener-volume-val" style="min-width:42px; text-align:right;">100%</span>
+      </div>
+
+      <div style="margin-top:14px; display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+        <button type="button" id="btn-test-phone-speaker" class="btn btn-secondary btn-sm">
+          Test Speaker Chime
+        </button>
+        <button type="button" id="btn-listener-reconnect" class="btn btn-secondary btn-sm">
+          Reconnect Stream
+        </button>
+      </div>
+
+      <div id="listener-status-detail" style="margin-top:14px; font-size:0.8rem; color:var(--text-secondary);">
+        Waiting for stream...
+      </div>
+
+      <!-- Hidden HTML5 Audio Sink for Mobile WebRTC Playback -->
+      <audio id="listener-audio-player" playsinline autoplay></audio>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =========================================================================
+       * 1. SAFE STORAGE & URL / ROUTING UTILITIES
+       * ========================================================================= */
+      const SafeStorage = (() => {
+        const memoryMap = new Map();
+        return {
+          get(key) {
+            try {
+              const v = window.localStorage.getItem(key);
+              if (v !== null) return v;
+            } catch (_) {}
+            return memoryMap.has(key) ? memoryMap.get(key) : null;
+          },
+          set(key, value) {
+            memoryMap.set(key, String(value));
+            try {
+              window.localStorage.setItem(key, String(value));
+            } catch (_) {}
+          }
+        };
+      })();
+
+      const Utils = {
+        generateRoomCode() {
+          const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+          let code = "";
+          const arr = new Uint8Array(6);
+          if (window.crypto && window.crypto.getRandomValues) {
+            window.crypto.getRandomValues(arr);
+            for (let i = 0; i < 6; i++) code += chars[arr[i] % chars.length];
+          } else {
+            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+          }
+          return code;
+        },
+
+        isEmbeddedFrame() {
+          try {
+            return window.top !== window.self;
+          } catch (_) {
+            return true;
+          }
+        },
+
+        isBlockedSandboxUrl(rawUrl) {
+          if (!rawUrl || typeof rawUrl !== "string") return true;
+          const lower = rawUrl.trim().toLowerCase();
+          if (
+            lower.startsWith("about:") ||
+            lower.startsWith("blob:") ||
+            lower.startsWith("data:") ||
+            lower.startsWith("javascript:")
+          ) {
+            return true;
+          }
+          const blockedHosts = [
+            "googleusercontent.com",
+            "usercontent.goog",
+            "gstatic.com",
+            "gmodules.com"
+          ];
+          try {
+            const parsed = new URL(rawUrl.trim());
+            const host = parsed.hostname.toLowerCase();
+            return blockedHosts.some((d) => host === d || host.endsWith("." + d));
+          } catch (_) {
+            return true;
+          }
+        },
+
+        isIncompleteGoogleSitesUrl(rawUrl) {
+          try {
+            const parsed = new URL(rawUrl.trim());
+            const host = parsed.hostname.toLowerCase();
+            const path = parsed.pathname.toLowerCase();
+            if (host === "sites.google.com") {
+              if (path === "" || path === "/" || path === "/view" || path === "/view/") return true;
+              if (path.endsWith("/edit")) return true;
+            }
+            return false;
+          } catch (_) {
+            return true;
+          }
+        },
+
+        isValidPublicBaseUrl(rawUrl) {
+          if (!rawUrl || typeof rawUrl !== "string") return false;
+          const trimmed = rawUrl.trim();
+          if (this.isBlockedSandboxUrl(trimmed)) return false;
+          if (this.isIncompleteGoogleSitesUrl(trimmed)) return false;
+          try {
+            const parsed = new URL(trimmed);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch (_) {
+            return false;
+          }
+        },
+
+        stripHash(rawUrl) {
+          return rawUrl.trim().split("#")[0];
+        },
+
+        resolveShareBaseUrl() {
+          // 1. Direct top-level window URL (Standard on GitHub Pages, Netlify, Vercel, custom domains)
+          if (!this.isEmbeddedFrame()) {
+            const currentHref = window.location.href;
+            if (this.isValidPublicBaseUrl(currentHref)) {
+              return this.stripHash(currentHref);
+            }
+          }
+
+          // 2. Query parameter overrides (?site=, ?url=, ?parentUrl=, ?canonical=)
+          try {
+            const params = new URLSearchParams(window.location.search);
+            for (const key of ["site", "url", "parentUrl", "canonical"]) {
+              const candidate = params.get(key);
+              if (candidate && this.isValidPublicBaseUrl(candidate)) {
+                return this.stripHash(candidate);
+              }
+            }
+          } catch (_) {}
+
+          // 3. Same-origin parent/top frame URL if accessible
+          try {
+            if (window.top && window.top.location && window.top.location.href) {
+              if (this.isValidPublicBaseUrl(window.top.location.href)) {
+                return this.stripHash(window.top.location.href);
+              }
+            }
+          } catch (_) {}
+
+          try {
+            if (window.parent && window.parent.location && window.parent.location.href) {
+              if (this.isValidPublicBaseUrl(window.parent.location.href)) {
+                return this.stripHash(window.parent.location.href);
+              }
+            }
+          } catch (_) {}
+
+          // 4. Document referrer if valid and complete
+          if (document.referrer && this.isValidPublicBaseUrl(document.referrer)) {
+            return this.stripHash(document.referrer);
+          }
+
+          // 5. Saved manual override in SafeStorage
+          const saved = SafeStorage.get("wavecast_actual_base_url");
+          if (saved && this.isValidPublicBaseUrl(saved)) {
+            return this.stripHash(saved);
+          }
+
+          // 6. Current window.location.href as fallback only if valid (never sandbox domains)
+          if (this.isValidPublicBaseUrl(window.location.href)) {
+            return this.stripHash(window.location.href);
+          }
+
+          return null;
+        },
+
+        buildListenerUrl(roomCode) {
+          const base = this.resolveShareBaseUrl();
+          if (!base) return null;
+          return `${base}#role=listener&room=${encodeURIComponent(roomCode)}`;
+        },
+
+        parseStartupRoute() {
+          const hashStr = (window.location.hash || "").replace(/^#/, "");
+          const searchStr = (window.location.search || "").replace(/^\?/, "");
+          const hashParams = new URLSearchParams(hashStr);
+          const searchParams = new URLSearchParams(searchStr);
+
+          const role = (hashParams.get("role") || searchParams.get("role") || "").toLowerCase();
+          const roomRaw = (hashParams.get("room") || searchParams.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+          if (role === "listener") {
+            return {
+              role: "listener",
+              room: roomRaw.length === 6 ? roomRaw : ""
+            };
+          }
+          return {
+            role: "host",
+            room: roomRaw.length === 6 ? roomRaw : ""
+          };
+        },
+
+        formatDuration(totalSeconds) {
+          const mins = Math.floor(totalSeconds / 60);
+          const secs = totalSeconds % 60;
+          return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+        }
+      };
+
+      /* =========================================================================
+       * 2. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
+       * ========================================================================= */
+      const PureSvgQrEncoder = (() => {
+        // Version 1..14 capacity in bytes for Error Correction Level M
+        const BYTE_CAPACITIES_M = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362];
+
+        // RS block structures for EC Level M: [count1, totalCodewords1, dataCodewords1, count2, totalCodewords2, dataCodewords2]
+        const RS_BLOCKS_M = {
+          1:  [1, 26, 16],
+          2:  [1, 44, 28],
+          3:  [1, 70, 44],
+          4:  [2, 50, 32],
+          5:  [2, 67, 43],
+          6:  [4, 43, 27],
+          7:  [4, 49, 31],
+          8:  [2, 60, 38, 2, 61, 39],
+          9:  [3, 58, 36, 2, 59, 37],
+          10: [4, 69, 43, 1, 70, 44],
+          11: [1
