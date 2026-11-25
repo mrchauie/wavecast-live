@@ -963,4 +963,1388 @@
           8:  [2, 60, 38, 2, 61, 39],
           9:  [3, 58, 36, 2, 59, 37],
           10: [4, 69, 43, 1, 70, 44],
-          11: [1
+          11: [1, 80, 50, 4, 81, 51],
+          12: [6, 58, 36, 2, 59, 37],
+          13: [8, 59, 37, 1, 60, 38],
+          14: [4, 64, 40, 5, 65, 41]
+        };
+
+        const ALIGNMENT_PATTERNS = {
+          1: [],
+          2: [6, 18],
+          3: [6, 22],
+          4: [6, 26],
+          5: [6, 30],
+          6: [6, 34],
+          7: [6, 22, 38],
+          8: [6, 24, 42],
+          9: [6, 26, 46],
+          10: [6, 28, 50],
+          11: [6, 30, 54],
+          12: [6, 32, 58],
+          13: [6, 34, 62],
+          14: [6, 26, 46, 66]
+        };
+
+        // Precomputed BCH format info strings for EC Level M (00) + Mask 0..7
+        const FORMAT_INFO_M = [
+          0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0
+        ];
+
+        // Version info bits for Versions 7..14
+        const VERSION_INFO = {
+          7:  0x07C94,
+          8:  0x085BC,
+          9:  0x09A99,
+          10: 0x0A4D3,
+          11: 0x0BBF6,
+          12: 0x0C762,
+          13: 0x0D847,
+          14: 0x0E60D
+        };
+
+        // GF(256) tables with primitive polynomial 0x11D
+        const EXP = new Uint8Array(512);
+        const LOG = new Uint8Array(256);
+        (() => {
+          let x = 1;
+          for (let i = 0; i < 255; i++) {
+            EXP[i] = x;
+            LOG[x] = i;
+            x <<= 1;
+            if (x & 0x100) x ^= 0x11D;
+          }
+          for (let i = 255; i < 512; i++) {
+            EXP[i] = EXP[i - 255];
+          }
+        })();
+
+        function gfMul(a, b) {
+          if (a === 0 || b === 0) return 0;
+          return EXP[LOG[a] + LOG[b]];
+        }
+
+        function getGeneratorPoly(ecLen) {
+          let poly = [1];
+          for (let i = 0; i < ecLen; i++) {
+            const next = new Array(poly.length + 1).fill(0);
+            const factor = EXP[i];
+            for (let j = 0; j < poly.length; j++) {
+              next[j] ^= poly[j];
+              next[j + 1] ^= gfMul(poly[j], factor);
+            }
+            poly = next;
+          }
+          return poly;
+        }
+
+        function computeRsEc(data, ecLen) {
+          const gen = getGeneratorPoly(ecLen);
+          const rem = new Uint8Array(data.length + ecLen);
+          rem.set(data);
+          for (let i = 0; i < data.length; i++) {
+            const coef = rem[i];
+            if (coef !== 0) {
+              for (let j = 0; j < gen.length; j++) {
+                rem[i + j] ^= gfMul(gen[j], coef);
+              }
+            }
+          }
+          return rem.slice(data.length);
+        }
+
+        function encodeDataCodewords(text) {
+          const utf8 = new TextEncoder().encode(text);
+          let version = 1;
+          while (version <= 14 && BYTE_CAPACITIES_M[version] < utf8.length) {
+            version++;
+          }
+          if (version > 14) {
+            throw new Error("URL exceeds maximum QR Version 14 capacity.");
+          }
+
+          const spec = RS_BLOCKS_M[version];
+          let totalDataCodewords = spec[0] * spec[2];
+          if (spec.length === 6) totalDataCodewords += spec[3] * spec[5];
+
+          const bits = [];
+          const pushBits = (val, len) => {
+            for (let i = len - 1; i >= 0; i--) {
+              bits.push((val >>> i) & 1);
+            }
+          };
+
+          // Byte mode indicator (0100)
+          pushBits(0b0100, 4);
+          // Character count indicator (8 bits for V1-9, 16 bits for V10-14)
+          pushBits(utf8.length, version >= 10 ? 16 : 8);
+          for (let i = 0; i < utf8.length; i++) {
+            pushBits(utf8[i], 8);
+          }
+
+          const maxBits = totalDataCodewords * 8;
+          const terminatorLen = Math.min(4, maxBits - bits.length);
+          pushBits(0, terminatorLen);
+
+          while (bits.length % 8 !== 0) bits.push(0);
+
+          const codewords = [];
+          for (let i = 0; i < bits.length; i += 8) {
+            let byte = 0;
+            for (let b = 0; b < 8; b++) byte = (byte << 1) | bits[i + b];
+            codewords.push(byte);
+          }
+
+          const padBytes = [0xEC, 0x11];
+          let padIdx = 0;
+          while (codewords.length < totalDataCodewords) {
+            codewords.push(padBytes[padIdx % 2]);
+            padIdx++;
+          }
+
+          // Split into RS blocks and interleave
+          const blocks = [];
+          let offset = 0;
+          const groups = spec.length === 6
+            ? [[spec[0], spec[1], spec[2]], [spec[3], spec[4], spec[5]]]
+            : [[spec[0], spec[1], spec[2]]];
+
+          for (const [count, totalCw, dataCw] of groups) {
+            const ecLen = totalCw - dataCw;
+            for (let b = 0; b < count; b++) {
+              const slice = codewords.slice(offset, offset + dataCw);
+              offset += dataCw;
+              const ec = computeRsEc(slice, ecLen);
+              blocks.push({ data: slice, ec });
+            }
+          }
+
+          const finalStream = [];
+          const maxDataLen = Math.max(...blocks.map((b) => b.data.length));
+          for (let i = 0; i < maxDataLen; i++) {
+            for (const b of blocks) {
+              if (i < b.data.length) finalStream.push(b.data[i]);
+            }
+          }
+          const maxEcLen = Math.max(...blocks.map((b) => b.ec.length));
+          for (let i = 0; i < maxEcLen; i++) {
+            for (const b of blocks) {
+              if (i < b.ec.length) finalStream.push(b.ec[i]);
+            }
+          }
+
+          return { version, codewords: finalStream };
+        }
+
+        function buildMatrix(version, codewords) {
+          const size = version * 4 + 17;
+          const modules = Array.from({ length: size }, () => new Int8Array(size)); // 0=empty, 1=dark, -1=light
+          const isFunction = Array.from({ length: size }, () => new Uint8Array(size));
+
+          const setFunc = (r, c, dark) => {
+            if (r < 0 || r >= size || c < 0 || c >= size) return;
+            modules[r][c] = dark ? 1 : -1;
+            isFunction[r][c] = 1;
+          };
+
+          // Finder patterns + separators
+          const placeFinder = (row, col) => {
+            for (let dr = -1; dr <= 7; dr++) {
+              for (let dc = -1; dc <= 7; dc++) {
+                const r = row + dr;
+                const c = col + dc;
+                if (r < 0 || r >= size || c < 0 || c >= size) continue;
+                const dark =
+                  dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+                  (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+                setFunc(r, c, dark);
+              }
+            }
+          };
+
+          placeFinder(0, 0);
+          placeFinder(0, size - 7);
+          placeFinder(size - 7, 0);
+
+          // Alignment patterns
+          const centers = ALIGNMENT_PATTERNS[version];
+          for (let i = 0; i < centers.length; i++) {
+            for (let j = 0; j < centers.length; j++) {
+              const r0 = centers[i];
+              const c0 = centers[j];
+              if (isFunction[r0][c0]) continue;
+              for (let dr = -2; dr <= 2; dr++) {
+                for (let dc = -2; dc <= 2; dc++) {
+                  const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+                  setFunc(r0 + dr, c0 + dc, dark);
+                }
+              }
+            }
+          }
+
+          // Timing patterns
+          for (let i = 8; i < size - 8; i++) {
+            if (!isFunction[6][i]) setFunc(6, i, i % 2 === 0);
+            if (!isFunction[i][6]) setFunc(i, 6, i % 2 === 0);
+          }
+
+          // Dark module
+          setFunc(size - 8, 8, true);
+
+          // Reserve format info cells
+          for (let i = 0; i < 9; i++) {
+            if (i !== 6) {
+              isFunction[8][i] = 1;
+              isFunction[i][8] = 1;
+            }
+          }
+          for (let i = 0; i < 8; i++) {
+            isFunction[8][size - 1 - i] = 1;
+            isFunction[size - 1 - i][8] = 1;
+          }
+
+          // Version info for Versions 7..14
+          if (version >= 7) {
+            const vBits = VERSION_INFO[version];
+            for (let i = 0; i < 18; i++) {
+              const dark = ((vBits >>> i) & 1) === 1;
+              const a = Math.floor(i / 3);
+              const b = (i % 3) + size - 11;
+              setFunc(a, b, dark);
+              setFunc(b, a, dark);
+            }
+          }
+
+          // Zigzag data placement
+          const allBits = [];
+          for (const cw of codewords) {
+            for (let b = 7; b >= 0; b--) allBits.push((cw >>> b) & 1);
+          }
+
+          let bitIdx = 0;
+          let upward = true;
+          for (let right = size - 1; right >= 1; right -= 2) {
+            if (right === 6) right = 5;
+            for (let step = 0; step < size; step++) {
+              const r = upward ? size - 1 - step : step;
+              for (let dx = 0; dx < 2; dx++) {
+                const c = right - dx;
+                if (!isFunction[r][c]) {
+                  const bit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+                  modules[r][c] = bit ? 1 : -1;
+                }
+              }
+            }
+            upward = !upward;
+          }
+
+          // Evaluate all 8 masks & pick lowest penalty
+          const applyMaskAndFormat = (maskId) => {
+            const grid = modules.map((row) => Int8Array.from(row));
+            for (let r = 0; r < size; r++) {
+              for (let c = 0; c < size; c++) {
+                if (isFunction[r][c]) continue;
+                let invert = false;
+                switch (maskId) {
+                  case 0: invert = (r + c) % 2 === 0; break;
+                  case 1: invert = r % 2 === 0; break;
+                  case 2: invert = c % 3 === 0; break;
+                  case 3: invert = (r + c) % 3 === 0; break;
+                  case 4: invert = (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; break;
+                  case 5: invert = ((r * c) % 2) + ((r * c) % 3) === 0; break;
+                  case 6: invert = (((r * c) % 2) + ((r * c) % 3)) % 2 === 0; break;
+                  case 7: invert = (((r + c) % 2) + ((r * c) % 3)) % 2 === 0; break;
+                }
+                if (invert) grid[r][c] = grid[r][c] === 1 ? -1 : 1;
+              }
+            }
+
+            // Write MSB-to-LSB format info
+            const fmt = FORMAT_INFO_M[maskId];
+            for (let i = 0; i <= 5; i++) grid[8][i] = ((fmt >>> (14 - i)) & 1) ? 1 : -1;
+            grid[8][7] = ((fmt >>> 8) & 1) ? 1 : -1;
+            grid[8][8] = ((fmt >>> 7) & 1) ? 1 : -1;
+            grid[7][8] = ((fmt >>> 6) & 1) ? 1 : -1;
+            for (let i = 0; i <= 5; i++) grid[5 - i][8] = ((fmt >>> (5 - i)) & 1) ? 1 : -1;
+
+            for (let i = 0; i <= 7; i++) grid[size - 1 - i][8] = ((fmt >>> (14 - i)) & 1) ? 1 : -1;
+            for (let i = 0; i <= 7; i++) grid[8][size - 8 + i] = ((fmt >>> (7 - i)) & 1) ? 1 : -1;
+
+            return grid;
+          };
+
+          const computePenalty = (grid) => {
+            let penalty = 0;
+            // Rule 1: runs of 5+ same color
+            for (let r = 0; r < size; r++) {
+              let runColor = grid[r][0], runLen = 1;
+              for (let c = 1; c < size; c++) {
+                if (grid[r][c] === runColor) {
+                  runLen++;
+                  if (runLen === 5) penalty += 3;
+                  else if (runLen > 5) penalty += 1;
+                } else {
+                  runColor = grid[r][c];
+                  runLen = 1;
+                }
+              }
+            }
+            for (let c = 0; c < size; c++) {
+              let runColor = grid[0][c], runLen = 1;
+              for (let r = 1; r < size; r++) {
+                if (grid[r][c] === runColor) {
+                  runLen++;
+                  if (runLen === 5) penalty += 3;
+                  else if (runLen > 5) penalty += 1;
+                } else {
+                  runColor = grid[r][c];
+                  runLen = 1;
+                }
+              }
+            }
+            // Rule 2: 2x2 blocks
+            for (let r = 0; r < size - 1; r++) {
+              for (let c = 0; c < size - 1; c++) {
+                const v = grid[r][c];
+                if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) {
+                  penalty += 3;
+                }
+              }
+            }
+            return penalty;
+          };
+
+          let bestGrid = null;
+          let lowestPenalty = Infinity;
+          for (let m = 0; m < 8; m++) {
+            const candidate = applyMaskAndFormat(m);
+            const pen = computePenalty(candidate);
+            if (pen < lowestPenalty) {
+              lowestPenalty = pen;
+              bestGrid = candidate;
+            }
+          }
+          return { size, grid: bestGrid };
+        }
+
+        return {
+          renderSvg(text) {
+            const { version, codewords } = encodeDataCodewords(text);
+            const { size, grid } = buildMatrix(version, codewords);
+            const quiet = 4;
+            const totalDim = size + quiet * 2;
+
+            let rects = "";
+            for (let r = 0; r < size; r++) {
+              for (let c = 0; c < size; c++) {
+                if (grid[r][c] === 1) {
+                  rects += `<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1"/>`;
+                }
+              }
+            }
+
+            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalDim} ${totalDim}" width="248" height="248" shape-rendering="crispEdges"><rect width="${totalDim}" height="${totalDim}" fill="#ffffff"/><g fill="#000000">${rects}</g></svg>`;
+          }
+        };
+      })();
+
+      /* =========================================================================
+       * 3. PASSIVE 60FPS AUDIO VISUALIZER
+       * ========================================================================= */
+      class PassiveAudioVisualizer {
+        constructor(canvasEl, meterFillEl) {
+          this.canvas = canvasEl;
+          this.ctx = canvasEl ? canvasEl.getContext("2d") : null;
+          this.meterFill = meterFillEl;
+          this.analyser = null;
+          this.rafId = null;
+          this.timeData = null;
+          this.freqData = null;
+          this.levelCallback = null;
+        }
+
+        attachAnalyser(analyserNode, levelCallback = null) {
+          this.analyser = analyserNode;
+          this.levelCallback = levelCallback;
+          if (analyserNode) {
+            this.timeData = new Uint8Array(analyserNode.fftSize);
+            this.freqData = new Uint8Array(analyserNode.frequencyBinCount);
+          }
+          this.start();
+        }
+
+        start() {
+          if (this.rafId) return;
+          const draw = () => {
+            this.rafId = requestAnimationFrame(draw);
+            this.renderFrame();
+          };
+          this.rafId = requestAnimationFrame(draw);
+        }
+
+        stop() {
+          if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = null;
+          }
+          if (this.meterFill) this.meterFill.style.width = "0%";
+          this.clearCanvas();
+        }
+
+        clearCanvas() {
+          if (!this.ctx || !this.canvas) return;
+          const { width, height } = this.canvas;
+          this.ctx.fillStyle = "#070b13";
+          this.ctx.fillRect(0, 0, width, height);
+          this.ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+          this.ctx.lineWidth = 2;
+          this.ctx.beginPath();
+          this.ctx.moveTo(0, height / 2);
+          this.ctx.lineTo(width, height / 2);
+          this.ctx.stroke();
+        }
+
+        renderFrame() {
+          if (!this.analyser || !this.ctx || !this.canvas) {
+            this.clearCanvas();
+            return;
+          }
+
+          this.analyser.getByteTimeDomainData(this.timeData);
+          this.analyser.getByteFrequencyData(this.freqData);
+
+          let sumSq = 0;
+          for (let i = 0; i < this.timeData.length; i++) {
+            const norm = (this.timeData[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / this.timeData.length);
+          const db = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
+          const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+
+          if (this.meterFill) {
+            this.meterFill.style.width = `${pct.toFixed(1)}%`;
+          }
+          if (this.levelCallback) {
+            this.levelCallback(db, rms);
+          }
+
+          const { width, height } = this.canvas;
+          const ctx = this.ctx;
+          ctx.fillStyle = "#070b13";
+          ctx.fillRect(0, 0, width, height);
+
+          // Subtle frequency bars in background
+          const barCount = 48;
+          const step = Math.max(1, Math.floor(this.freqData.length / barCount));
+          const barWidth = width / barCount;
+          ctx.fillStyle = "rgba(99, 102, 241, 0.24)";
+          for (let i = 0; i < barCount; i++) {
+            const val = this.freqData[i * step] / 255;
+            const barH = val * height * 0.85;
+            ctx.fillRect(i * barWidth + 1, height - barH, Math.max(1, barWidth - 2), barH);
+          }
+
+          // Crisp live waveform line
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = "#38bdf8";
+          ctx.beginPath();
+          const sliceWidth = width / this.timeData.length;
+          let x = 0;
+          for (let i = 0; i < this.timeData.length; i++) {
+            const v = this.timeData[i] / 128.0;
+            const y = (v * height) / 2;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            x += sliceWidth;
+          }
+          ctx.lineTo(width, height / 2);
+          ctx.stroke();
+        }
+      }
+
+      /* =========================================================================
+       * 4. PEERJS LOADER (Multi-CDN Resilience)
+       * ========================================================================= */
+      const PeerLoader = {
+        loadPromise: null,
+        ensureLoaded() {
+          if (window.Peer) return Promise.resolve(window.Peer);
+          if (this.loadPromise) return this.loadPromise;
+
+          const cdns = [
+            "https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js",
+            "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js",
+            "https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
+          ];
+
+          this.loadPromise = new Promise((resolve, reject) => {
+            let idx = 0;
+            const tryNext = () => {
+              if (window.Peer) return resolve(window.Peer);
+              if (idx >= cdns.length) {
+                this.loadPromise = null;
+                return reject(new Error("Unable to load WebRTC signaling library (PeerJS)."));
+              }
+              const script = document.createElement("script");
+              script.src = cdns[idx++];
+              script.async = true;
+              script.onload = () => {
+                if (window.Peer) resolve(window.Peer);
+                else tryNext();
+              };
+              script.onerror = () => tryNext();
+              document.head.appendChild(script);
+            };
+            tryNext();
+          });
+
+          return this.loadPromise;
+        }
+      };
+
+      /* =========================================================================
+       * 5. HOST BROADCAST ENGINE (Locked DSP + Popup Bridge + WebRTC Broadcaster)
+       * ========================================================================= */
+      class HostBroadcastEngine {
+        constructor(callbacks) {
+          this.cb = callbacks;
+          this.isLive = false;
+          this.roomCode = "";
+          this.audioCtx = null;
+          this.rawStream = null;
+          this.sourceNode = null;
+          this.hpfNode = null;
+          this.sensitivityGain = null;
+          this.gateGain = null;
+          this.analyserNode = null;
+          this.destNode = null;
+          this.keepaliveOsc = null;
+          this.keepaliveGain = null;
+          this.gateInterval = null;
+          this.timerInterval = null;
+          this.startTime = 0;
+          this.sensitivityPercent = 45; // Locked-in 45% default
+          this.gateThresholdDb = -46;   // Locked-in -46 dB gate
+          this.peer = null;
+          this.activeCalls = new Map();
+          this.bridgePopup = null;
+          this.bridgeWorkletNode = null;
+        }
+
+        buildMicBridgePopupHtml() {
+          return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>WaveCast Mic Permission Bridge</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #090d16; color: #f8fafc; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 20px; text-align: center; }
+    .box { background: #161f33; border: 1px solid rgba(148,163,184,0.25); border-radius: 16px; padding: 26px; max-width: 380px; }
+    button { background: #10b981; color: #fff; border: none; border-radius: 10px; padding: 14px 20px; font-weight: 700; font-size: 1rem; cursor: pointer; width: 100%; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Microphone Bridge</h2>
+    <p id="msg">Click below to grant top-level microphone access and stream audio back to WaveCast Host.</p>
+    <button id="startBtn">Enable &amp; Relay Microphone</button>
+  </div>
+  <script>
+    document.getElementById("startBtn").onclick = async () => {
+      const msg = document.getElementById("msg");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { autoGainControl: false, echoCancellation: true, noiseSuppression: true }
+        });
+        const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(2048, 1, 1);
+        proc.onaudioprocess = (e) => {
+          if (!window.opener || window.opener.closed) { window.close(); return; }
+          const input = e.inputBuffer.getChannelData(0);
+          const copy = new Float32Array(input.length);
+          copy.set(input);
+          window.opener.postMessage({ type: "WAVECAST_BRIDGE_PCM", sampleRate: ctx.sampleRate, pcm: copy }, "*", [copy.buffer]);
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        msg.textContent = "Microphone active! Keep this window open while broadcasting.";
+        document.getElementById("startBtn").style.display = "none";
+      } catch (err) {
+        msg.textContent = "Microphone error: " + err.message;
+      }
+    };
+  <\/script>
+</body>
+</html>`;
+        }
+
+        setupMicBridgeReceiver() {
+          window.addEventListener("message", async (event) => {
+            if (!event.data || event.data.type !== "WAVECAST_BRIDGE_PCM") return;
+            if (!this.audioCtx) {
+              this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (this.audioCtx.state === "suspended") {
+              await this.audioCtx.resume();
+            }
+            const pcm = event.data.pcm;
+            const sr = event.data.sampleRate || this.audioCtx.sampleRate;
+            if (!pcm || !pcm.length) return;
+
+            const buf = this.audioCtx.createBuffer(1, pcm.length, sr);
+            buf.copyToChannel(pcm, 0);
+            const bufSrc = this.audioCtx.createBufferSource();
+            bufSrc.buffer = buf;
+
+            if (!this.hpfNode) {
+              this.setupDspChain();
+            }
+            bufSrc.connect(this.hpfNode);
+            bufSrc.start();
+          });
+        }
+
+        openMicPermissionBridge() {
+          const html = this.buildMicBridgePopupHtml();
+          const blob = new Blob([html], { type: "text/html" });
+          const url = URL.createObjectURL(blob);
+          this.bridgePopup = window.open(url, "WaveCastMicBridge", "width=440,height=340");
+        }
+
+        setupDspChain() {
+          if (!this.audioCtx) {
+            this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          }
+
+          // 100 Hz High-Pass Filter (Locked)
+          this.hpfNode = this.audioCtx.createBiquadFilter();
+          this.hpfNode.type = "highpass";
+          this.hpfNode.frequency.value = 100;
+          this.hpfNode.Q.value = 0.707;
+
+          // 45% Default Sensitivity Gain (Locked)
+          this.sensitivityGain = this.audioCtx.createGain();
+          this.sensitivityGain.gain.value = this.sensitivityPercent / 100;
+
+          // -46 dB Ambient Noise Gate Gain Node
+          this.gateGain = this.audioCtx.createGain();
+          this.gateGain.gain.value = 1.0;
+
+          // Analyser for 60fps meter + gate detection
+          this.analyserNode = this.audioCtx.createAnalyser();
+          this.analyserNode.fftSize = 1024;
+          this.analyserNode.smoothingTimeConstant = 0.75;
+
+          // Outbound WebRTC MediaStreamDestination
+          this.destNode = this.audioCtx.createMediaStreamDestination();
+
+          // Continuous ultra-quiet keepalive oscillator so WebRTC audio track stays live on iOS/Android
+          this.keepaliveOsc = this.audioCtx.createOscillator();
+          this.keepaliveOsc.frequency.value = 20;
+          this.keepaliveGain = this.audioCtx.createGain();
+          this.keepaliveGain.gain.value = 0.00001;
+          this.keepaliveOsc.connect(this.keepaliveGain);
+          this.keepaliveGain.connect(this.destNode);
+          this.keepaliveOsc.start();
+
+          // Wire DSP graph
+          this.hpfNode.connect(this.sensitivityGain);
+          this.sensitivityGain.connect(this.analyserNode);
+          this.analyserNode.connect(this.gateGain);
+          this.gateGain.connect(this.destNode);
+
+          // Ambient Noise Gate Loop (-46 dB threshold)
+          const timeBuf = new Float32Array(this.analyserNode.fftSize);
+          this.gateInterval = setInterval(() => {
+            if (!this.analyserNode || !this.gateGain || !this.audioCtx) return;
+            this.analyserNode.getFloatTimeDomainData(timeBuf);
+            let sum = 0;
+            for (let i = 0; i < timeBuf.length; i++) sum += timeBuf[i] * timeBuf[i];
+            const rms = Math.sqrt(sum / timeBuf.length);
+            const db = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
+            const isOpen = db >= this.gateThresholdDb;
+            const targetGain = isOpen ? 1.0 : 0.0;
+            this.gateGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, isOpen ? 0.012 : 0.085);
+            if (this.cb.onGateState) this.cb.onGateState(isOpen, db);
+          }, 30);
+        }
+
+        setSensitivity(percent) {
+          this.sensitivityPercent = percent;
+          if (this.sensitivityGain && this.audioCtx) {
+            this.sensitivityGain.gain.setTargetAtTime(percent / 100, this.audioCtx.currentTime, 0.02);
+          }
+        }
+
+        async startBroadcast(deviceId = "") {
+          if (this.isLive) return;
+
+          this.roomCode = Utils.generateRoomCode();
+          this.isLive = true;
+
+          // Immediately trigger QR generation & UI transition on GO LIVE NOW
+          if (this.cb.onLiveStarted) {
+            this.cb.onLiveStarted(this.roomCode);
+          }
+
+          // Start broadcast timer
+          this.startTime = Date.now();
+          this.timerInterval = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+            if (this.cb.onTimerTick) this.cb.onTimerTick(Utils.formatDuration(elapsed));
+          }, 1000);
+
+          try {
+            if (!this.audioCtx) {
+              this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (this.audioCtx.state === "suspended") {
+              await this.audioCtx.resume();
+            }
+
+            if (!this.hpfNode) {
+              this.setupDspChain();
+            }
+
+            const constraints = {
+              audio: {
+                autoGainControl: false,
+                echoCancellation: true,
+                noiseSuppression: true,
+                ...(deviceId ? { deviceId: { exact: deviceId } } : {})
+              }
+            };
+
+            this.rawStream = await navigator.mediaDevices.getUserMedia(constraints);
+            this.sourceNode = this.audioCtx.createMediaStreamSource(this.rawStream);
+            this.sourceNode.connect(this.hpfNode);
+
+            if (this.cb.onAnalyserReady) {
+              this.cb.onAnalyserReady(this.analyserNode);
+            }
+          } catch (micErr) {
+            if (this.cb.onError) {
+              this.cb.onError(`Microphone capture warning: ${micErr.message}. Use the Top-Level Mic Permission Bridge if inside an iframe.`);
+            }
+          }
+
+          // Initialize PeerJS WebRTC Signaling Room
+          try {
+            const PeerClass = await PeerLoader.ensureLoaded();
+            const hostPeerId = `wavecast-live-room-${this.roomCode}`;
+            this.peer = new PeerClass(hostPeerId, {
+              debug: 0,
+              config: {
+                iceServers: [
+                  { urls: "stun:stun.l.google.com:19302" },
+                  { urls: "stun:stun1.l.google.com:19302" }
+                ]
+              }
+            });
+
+            this.peer.on("open", () => {
+              if (this.cb.onSignalingReady) this.cb.onSignalingReady(this.roomCode);
+            });
+
+            this.peer.on("connection", (conn) => {
+              conn.on("data", (msg) => {
+                if (msg && msg.type === "HELLO_LISTENER" && this.destNode) {
+                  const call = this.peer.call(conn.peer, this.destNode.stream);
+                  if (call) {
+                    this.activeCalls.set(conn.peer, call);
+                    this.updateListenerCount();
+                    call.on("close", () => {
+                      this.activeCalls.delete(conn.peer);
+                      this.updateListenerCount();
+                    });
+                    call.on("error", () => {
+                      this.activeCalls.delete(conn.peer);
+                      this.updateListenerCount();
+                    });
+                  }
+                }
+              });
+              conn.on("close", () => {
+                this.activeCalls.delete(conn.peer);
+                this.updateListenerCount();
+              });
+            });
+
+            this.peer.on("error", (err) => {
+              if (this.cb.onError) {
+                this.cb.onError(`Broadcast network notice: ${err.type || err.message}`);
+              }
+            });
+          } catch (netErr) {
+            if (this.cb.onError) {
+              this.cb.onError(netErr.message);
+            }
+          }
+        }
+
+        updateListenerCount() {
+          if (this.cb.onListenerCountChange) {
+            this.cb.onListenerCountChange(this.activeCalls.size);
+          }
+        }
+
+        stopBroadcast() {
+          this.isLive = false;
+          if (this.timerInterval) {
+            clearInterval(this.timerInterval);
+            this.timerInterval = null;
+          }
+          if (this.gateInterval) {
+            clearInterval(this.gateInterval);
+            this.gateInterval = null;
+          }
+          this.activeCalls.forEach((call) => {
+            try { call.close(); } catch (_) {}
+          });
+          this.activeCalls.clear();
+          this.updateListenerCount();
+
+          if (this.peer) {
+            try { this.peer.destroy(); } catch (_) {}
+            this.peer = null;
+          }
+          if (this.rawStream) {
+            this.rawStream.getTracks().forEach((t) => t.stop());
+            this.rawStream = null;
+          }
+          if (this.keepaliveOsc) {
+            try { this.keepaliveOsc.stop(); } catch (_) {}
+            this.keepaliveOsc = null;
+          }
+          if (this.audioCtx) {
+            try { this.audioCtx.close(); } catch (_) {}
+            this.audioCtx = null;
+          }
+          this.hpfNode = null;
+          this.sensitivityGain = null;
+          this.gateGain = null;
+          this.analyserNode = null;
+          this.destNode = null;
+
+          if (this.cb.onBroadcastStopped) {
+            this.cb.onBroadcastStopped();
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 6. LISTENER CLIENT ENGINE (Strict Receiver + Autoplay Unlock + Reconnect)
+       * ========================================================================= */
+      class ListenerClientEngine {
+        constructor(callbacks) {
+          this.cb = callbacks;
+          this.roomCode = "";
+          this.peer = null;
+          this.conn = null;
+          this.activeCall = null;
+          this.remoteStream = null;
+          this.audioCtx = null;
+          this.analyserNode = null;
+          this.reconnectTimer = null;
+          this.isConnected = false;
+        }
+
+        async unlockAudioContextAndPlayer(audioEl) {
+          if (!this.audioCtx) {
+            this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          if (this.audioCtx.state === "suspended") {
+            await this.audioCtx.resume();
+          }
+          if (audioEl) {
+            audioEl.muted = false;
+            if (this.remoteStream) {
+              audioEl.srcObject = this.remoteStream;
+            }
+            try {
+              await audioEl.play();
+            } catch (_) {}
+          }
+        }
+
+        playTestChime() {
+          const ctx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+          this.audioCtx = ctx;
+          if (ctx.state === "suspended") ctx.resume();
+
+          const now = ctx.currentTime;
+          [523.25, 659.25, 783.99].forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.11 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.35);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.11);
+            osc.stop(now + idx * 0.11 + 0.36);
+          });
+        }
+
+        async joinRoom(roomCode, audioEl) {
+          this.roomCode = (roomCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+          if (this.roomCode.length !== 6) return;
+
+          this.cleanupConnectionOnly();
+          if (this.cb.onStatusChange) {
+            this.cb.onStatusChange("connecting", `Connecting to Room ${this.roomCode}...`);
+          }
+
+          try {
+            const PeerClass = await PeerLoader.ensureLoaded();
+            this.peer = new PeerClass({
+              debug: 0,
+              config: {
+                iceServers: [
+                  { urls: "stun:stun.l.google.com:19302" },
+                  { urls: "stun:stun1.l.google.com:19302" }
+                ]
+              }
+            });
+
+            this.peer.on("open", () => {
+              const targetHostId = `wavecast-live-room-${this.roomCode}`;
+              this.conn = this.peer.connect(targetHostId, { reliable: true });
+
+              this.conn.on("open", () => {
+                this.conn.send({ type: "HELLO_LISTENER" });
+                if (this.cb.onStatusChange) {
+                  this.cb.onStatusChange("connecting", `Handshaking with Speaker (${this.roomCode})...`);
+                }
+              });
+
+              this.conn.on("error", () => this.scheduleReconnect(audioEl));
+              this.conn.on("close", () => this.scheduleReconnect(audioEl));
+            });
+
+            this.peer.on("call", (call) => {
+              this.activeCall = call;
+              call.answer(); // recvonly answer
+
+              call.on("stream", async (stream) => {
+                this.isConnected = true;
+                this.remoteStream = stream;
+                if (this.reconnectTimer) {
+                  clearTimeout(this.reconnectTimer);
+                  this.reconnectTimer = null;
+                }
+
+                if (audioEl) {
+                  audioEl.srcObject = stream;
+                  try {
+                    await audioEl.play();
+                  } catch (_) {
+                    // Mobile autoplay requires user tap on "TAP TO ENABLE LIVE AUDIO"
+                  }
+                }
+
+                // Wire analyser for listener visual meter
+                try {
+                  if (!this.audioCtx) {
+                    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                  }
+                  const src = this.audioCtx.createMediaStreamSource(stream);
+                  this.analyserNode = this.audioCtx.createAnalyser();
+                  this.analyserNode.fftSize = 512;
+                  src.connect(this.analyserNode);
+                  if (this.cb.onAnalyserReady) this.cb.onAnalyserReady(this.analyserNode);
+                } catch (_) {}
+
+                if (this.cb.onStatusChange) {
+                  this.cb.onStatusChange("live", `Connected Live • Room ${this.roomCode}`);
+                }
+              });
+
+              call.on("close", () => {
+                this.isConnected = false;
+                this.scheduleReconnect(audioEl);
+              });
+
+              call.on("error", () => {
+                this.isConnected = false;
+                this.scheduleReconnect(audioEl);
+              });
+            });
+
+            this.peer.on("error", () => {
+              this.scheduleReconnect(audioEl);
+            });
+          } catch (err) {
+            if (this.cb.onStatusChange) {
+              this.cb.onStatusChange("connecting", `Retrying connection (${err.message})...`);
+            }
+            this.scheduleReconnect(audioEl);
+          }
+        }
+
+        scheduleReconnect(audioEl) {
+          if (this.reconnectTimer || !this.roomCode) return;
+          if (this.cb.onStatusChange) {
+            this.cb.onStatusChange("connecting", `Waiting for Speaker in Room ${this.roomCode}... (Auto-retrying)`);
+          }
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this.joinRoom(this.roomCode, audioEl);
+          }, 2500);
+        }
+
+        cleanupConnectionOnly() {
+          this.isConnected = false;
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          if (this.activeCall) {
+            try { this.activeCall.close(); } catch (_) {}
+            this.activeCall = null;
+          }
+          if (this.conn) {
+            try { this.conn.close(); } catch (_) {}
+            this.conn = null;
+          }
+          if (this.peer) {
+            try { this.peer.destroy(); } catch (_) {}
+            this.peer = null;
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 7. APPLICATION UI CONTROLLER & BOOTSTRAP
+       * ========================================================================= */
+      const els = {
+        viewHost: document.getElementById("view-host"),
+        viewListener: document.getElementById("view-listener"),
+        headerSubtitle: document.getElementById("header-subtitle"),
+        btnSwitchListenerMode: document.getElementById("btn-switch-listener-mode"),
+        globalStatusPill: document.getElementById("global-status-pill"),
+        globalStatusText: document.getElementById("global-status-text"),
+
+        // Host elements
+        hostIframeMicNotice: document.getElementById("host-iframe-mic-notice"),
+        hostGateBadge: document.getElementById("host-gate-badge"),
+        micDeviceSelect: document.getElementById("mic-device-select"),
+        btnRefreshMics: document.getElementById("btn-refresh-mics"),
+        hostVisualizerCanvas: document.getElementById("host-visualizer-canvas"),
+        hostLevelFill: document.getElementById("host-level-fill"),
+        hostDbReadout: document.getElementById("host-db-readout"),
+        micSensitivitySlider: document.getElementById("mic-sensitivity-slider"),
+        micSensitivityVal: document.getElementById("mic-sensitivity-val"),
+        btnGoLive: document.getElementById("btn-go-live"),
+        btnStopLive: document.getElementById("btn-stop-live"),
+        btnMicBridge: document.getElementById("btn-mic-bridge"),
+        hostErrorBox: document.getElementById("host-error-box"),
+        hostListenerCount: document.getElementById("host-listener-count"),
+        hostTimer: document.getElementById("host-timer"),
+
+        // QR Stage elements
+        qrStatusBadge: document.getElementById("qr-status-badge"),
+        hostQrStage: document.getElementById("host-qr-stage"),
+        qrIdleState: document.getElementById("qr-idle-state"),
+        qrUrlRequiredState: document.getElementById("qr-url-required-state"),
+        sandboxRoomCodeBadge: document.getElementById("sandbox-room-code-badge"),
+        sandboxPublicUrlInput: document.getElementById("sandbox-public-url-input"),
+        sandboxUrlWarning: document.getElementById("sandbox-url-warning"),
+        qrLiveState: document.getElementById("qr-live-state"),
+        liveRoomCodeText: document.getElementById("live-room-code-text"),
+        qrSvgContainer: document.getElementById("qr-svg-container"),
+        liveShareUrlText: document.getElementById("live-share-url-text"),
+        btnCopyListenerLink: document.getElementById("btn-copy-listener-link"),
+        btnOpenListenerPreview: document.getElementById("btn-open-listener-preview"),
+
+        // Listener elements
+        listenerRoomLabel: document.getElementById("listener-room-label"),
+        listenerManualJoin: document.getElementById("listener-manual-join"),
+        listenerRoomInput: document.getElementById("listener-room-input"),
+        btnListenerJoinRoom: document.getElementById("btn-listener-join-room"),
+        btnEnableListenerAudio: document.getElementById("btn-enable-listener-audio"),
+        listenerVisualizerCanvas: document.getElementById("listener-visualizer-canvas"),
+        listenerLevelFill: document.getElementById("listener-level-fill"),
+        btnListenerMute: document.getElementById("btn-listener-mute"),
+        listenerVolumeSlider: document.getElementById("listener-volume-slider"),
+        listenerVolumeVal: document.getElementById("listener-volume-val"),
+        btnTestPhoneSpeaker: document.getElementById("btn-test-phone-speaker"),
+        btnListenerReconnect: document.getElementById("btn-listener-reconnect"),
+        listenerStatusDetail: document.getElementById("listener-status-detail"),
+        listenerAudioPlayer: document.getElementById("listener-audio-player")
+      };
+
+      const hostVisualizer = new PassiveAudioVisualizer(els.hostVisualizerCanvas, els.hostLevelFill);
+      const listenerVisualizer = new PassiveAudioVisualizer(els.listenerVisualizerCanvas, els.listenerLevelFill);
+
+      function setGlobalStatus(mode, text) {
+        els.globalStatusPill.className = "status-pill" + (mode ? ` ${mode}` : "");
+        els.globalStatusText.textContent = text;
+      }
+
+      // Automatic QR Stage Renderer (Locked-in behavior on GO LIVE NOW)
+      function updateHostStageQrState(roomCode) {
+        if (!roomCode) {
+          els.hostQrStage.classList.remove("active");
+          els.qrIdleState.classList.remove("hidden");
+          els.qrUrlRequiredState.classList.add("hidden");
+          els.qrLiveState.classList.add("hidden");
+          els.qrStatusBadge.textContent = "Ready";
+          return;
+        }
+
+        const listenerUrl = Utils.buildListenerUrl(roomCode);
+        if (!listenerUrl) {
+          // Only reached if embedded inside a sandboxed frame without a known public URL
+          els.hostQrStage.classList.remove("active");
+          els.qrIdleState.classList.add("hidden");
+          els.qrLiveState.classList.add("hidden");
+          els.qrUrlRequiredState.classList.remove("hidden");
+          els.sandboxRoomCodeBadge.textContent = roomCode;
+          els.qrStatusBadge.textContent = "URL Needed";
+          return;
+        }
+
+        try {
+          const svgMarkup = PureSvgQrEncoder.renderSvg(listenerUrl);
+          els.qrSvgContainer.innerHTML = svgMarkup;
+          els.liveRoomCodeText.textContent = roomCode;
+          els.liveShareUrlText.textContent = listenerUrl;
+          els.hostQrStage.classList.add("active");
+          els.qrIdleState.classList.add("hidden");
+          els.qrUrlRequiredState.classList.add("hidden");
+          els.qrLiveState.classList.remove("hidden");
+          els.qrStatusBadge.textContent = "QR Live";
+        } catch (err) {
+          els.hostErrorBox.textContent = `QR Generation Error: ${err.message}`;
+          els.hostErrorBox.classList.remove("hidden");
+        }
+      }
+
+      const hostEngine = new HostBroadcastEngine({
+        onLiveStarted(roomCode) {
+          els.btnGoLive.classList.add("hidden");
+          els.btnStopLive.classList.remove("hidden");
+          els.hostErrorBox.classList.add("hidden");
+          setGlobalStatus("live", `LIVE • Room ${roomCode}`);
+          updateHostStageQrState(roomCode);
+        },
+        onSignalingReady(roomCode) {
+          setGlobalStatus("live", `LIVE • Room ${roomCode}`);
+        },
+        onAnalyserReady(analyser) {
+          hostVisualizer.attachAnalyser(analyser, (db) => {
+            els.hostDbReadout.textContent = db > -95 ? `Level: ${db.toFixed(1)} dB` : "Level: -∞ dB";
+          });
+        },
+        onGateState(isOpen) {
+          if (isOpen) {
+            els.hostGateBadge.textContent = "GATE OPEN";
+            els.hostGateBadge.className = "badge gate-open";
+          } else {
+            els.hostGateBadge.textContent = "GATED (-46 dB)";
+            els.hostGateBadge.className = "badge gate-closed";
+          }
+        },
+        onTimerTick(formatted) {
+          els.hostTimer.textContent = formatted;
+        },
+        onListenerCountChange(count) {
+          els.hostListenerCount.textContent = String(count);
+        },
+        onError(msg) {
+          els.hostErrorBox.textContent = msg;
+          els.hostErrorBox.classList.remove("hidden");
+          els.btnMicBridge.classList.remove("hidden");
+        },
+        onBroadcastStopped() {
+          hostVisualizer.stop();
+          els.btnStopLive.classList.add("hidden");
+          els.btnGoLive.classList.remove("hidden");
+          els.hostTimer.textContent = "00:00";
+          els.hostDbReadout.textContent = "Level: -∞ dB";
+          els.hostGateBadge.textContent = "GATED (-46 dB)";
+          els.hostGateBadge.className = "badge gate-closed";
+          setGlobalStatus("", "Standby");
+          updateHostStageQrState("");
+        }
+      });
+
+      hostEngine.setupMicBridgeReceiver();
+
+      const listenerEngine = new ListenerClientEngine({
+        onStatusChange(mode, text) {
+          setGlobalStatus(mode, mode === "live" ? "Receiving Live Audio" : "Connecting...");
+          els.listenerStatusDetail.textContent = text;
+        },
+        onAnalyserReady(analyser) {
+          listenerVisualizer.attachAnalyser(analyser);
+        }
+      });
+
+      async function populateMicrophones() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const audioInputs = devices.filter((d) => d.kind === "audioinput");
+          const current = els.micDeviceSelect.value;
+          els.micDeviceSelect.innerHTML = `<option value="">Default System Microphone</option>`;
+          audioInputs.forEach((dev, idx) => {
+            const opt = document.createElement("option");
+            opt.value = dev.deviceId;
+            opt.textContent = dev.label || `Microphone ${idx + 1}`;
+            els.micDeviceSelect.appendChild(opt);
+          });
+          if (current) els.micDeviceSelect.value = current;
+        } catch (_) {}
+      }
+
+      // Host Event Bindings
+      els.btnRefreshMics.addEventListener("click", populateMicrophones);
+
+      els.micSensitivitySlider.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
+        els.micSensitivityVal.textContent = `${val}%`;
+        hostEngine.setSensitivity(val);
+      });
+
+      els.btnGoLive.addEventListener("click", async () => {
+        await hostEngine.startBroadcast(els.micDeviceSelect.value);
+        populateMicrophones();
+      });
+
+      els.btnStopLive.addEventListener("click", () => {
+        hostEngine.stopBroadcast();
+      });
+
+      els.btnMicBridge.addEventListener("click", () => {
+        hostEngine.openMicPermissionBridge();
+      });
+
+      els.sandboxPublicUrlInput.addEventListener("input", (e) => {
+        const val = e.target.value.trim();
+        if (!val) {
+          els.sandboxUrlWarning.classList.add("hidden");
+          return;
+        }
+        if (Utils.isValidPublicBaseUrl(val)) {
+          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val));
+          els.sandboxUrlWarning.classList.add("hidden");
+          if (hostEngine.isLive && hostEngine.roomCode) {
+            updateHostStageQrState(hostEngine.roomCode);
+          }
+        } else {
+          els.sandboxUrlWarning.textContent = "Enter a complete public HTTPS URL (sandbox or incomplete URLs cannot be used).";
+          els.sandboxUrlWarning.classList.remove("hidden");
+        }
+      });
+
+      els.btnCopyListenerLink.addEventListener("click", async () => {
+        const url = els.liveShareUrlText.textContent;
+        if (!url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+          els.btnCopyListenerLink.textContent = "Copied!";
+          setTimeout(() => { els.btnCopyListenerLink.textContent = "Copy Listener Link"; }, 1800);
+        } catch (_) {}
+      });
+
+      els.btnOpenListenerPreview.addEventListener("click", () => {
+        const url = els.liveShareUrlText.textContent;
+        if (url) window.open(url, "_blank", "noopener");
+      });
+
+      // Listener Event Bindings
+      els.btnEnableListenerAudio.addEventListener("click", async () => {
+        await listenerEngine.unlockAudioContextAndPlayer(els.listenerAudioPlayer);
+        els.btnEnableListenerAudio.textContent = "LIVE AUDIO ENABLED";
+        els.btnEnableListenerAudio.style.animation = "none";
+        els.btnEnableListenerAudio.style.background = "linear-gradient(135deg, #10b981, #059669)";
+      });
+
+      els.listenerVolumeSlider.addEventListener("input", (e) => {
+        const pct = Number(e.target.value);
+        els.listenerVolumeVal.textContent = `${pct}%`;
+        els.listenerAudioPlayer.volume = pct / 100;
+        if (pct > 0 && els.listenerAudioPlayer.muted) {
+          els.listenerAudioPlayer.muted = false;
+          els.btnListenerMute.textContent = "Mute";
+        }
+      });
+
+      els.btnListenerMute.addEventListener("click", () => {
+        els.listenerAudioPlayer.muted = !els.listenerAudioPlayer.muted;
+        els.btnListenerMute.textContent = els.listenerAudioPlayer.muted ? "Unmute" : "Mute";
+      });
+
+      els.btnTestPhoneSpeaker.addEventListener("click", () => {
+        listenerEngine.playTestChime();
+      });
+
+      els.btnListenerReconnect.addEventListener("click", () => {
+        if (listenerEngine.roomCode) {
+          listenerEngine.joinRoom(listenerEngine.roomCode, els.listenerAudioPlayer);
+        }
+      });
+
+      els.btnListenerJoinRoom.addEventListener("click", () => {
+        const code = els.listenerRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (code.length === 6) {
+          els.listenerManualJoin.classList.add("hidden");
+          els.listenerRoomLabel.textContent = `Room ${code} • Live Stream`;
+          listenerEngine.joinRoom(code, els.listenerAudioPlayer);
+        }
+      });
+
+      els.btnSwitchListenerMode.addEventListener("click", () => {
+        const code = hostEngine.roomCode || "";
+        window.location.hash = code ? `role=listener&room=${code}` : "role=listener";
+      });
+
+      // Strict Host-First vs. Listener-Only Router
+      function applyRoute() {
+        const route = Utils.parseStartupRoute();
+
+        if (route.role === "listener") {
+          // Strict Listener-Only QR Mode: zero host controls visible
+          els.viewHost.classList.add("hidden");
+          els.btnSwitchListenerMode.classList.add("hidden");
+          els.viewListener.classList.remove("hidden");
+          els.headerSubtitle.textContent = "Listener-Only Audio Mode";
+          listenerVisualizer.clearCanvas();
+
+          if (route.room) {
+            els.listenerManualJoin.classList.add("hidden");
+            els.listenerRoomLabel.textContent = `Room ${route.room} • Live Broadcast`;
+            listenerEngine.joinRoom(route.room, els.listenerAudioPlayer);
+          } else {
+            els.listenerManualJoin.classList.remove("hidden");
+            els.listenerRoomLabel.textContent = "Enter the 6-character code from the speaker screen";
+            setGlobalStatus("", "Enter Room Code");
+          }
+        } else {
+          // Host-First Default Mode
+          els.viewListener.classList.add("hidden");
+          els.viewHost.classList.remove("hidden");
+          els.btnSwitchListenerMode.classList.remove("hidden");
+          els.headerSubtitle.textContent = "Speaker Host Console";
+          hostVisualizer.clearCanvas();
+          populateMicrophones();
+
+          if (Utils.isEmbeddedFrame()) {
+            els.hostIframeMicNotice.classList.remove("hidden");
+            els.btnMicBridge.classList.remove("hidden");
+          }
+        }
+      }
+
+      window.addEventListener("hashchange", applyRoute);
+      applyRoute();
+    })();
+  </script>
+</body>
+</html>
