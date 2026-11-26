@@ -365,6 +365,13 @@
       border-radius: 6px;
     }
 
+    .dsp-tag.wake-active {
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.35);
+      font-weight: 600;
+    }
+
     /* QR Stage */
     .qr-stage {
       display: flex;
@@ -425,7 +432,7 @@
       color: var(--text-secondary);
       word-break: break-all;
       margin-bottom: 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
     .stats-row {
@@ -568,7 +575,7 @@
         </div>
 
         <div id="host-iframe-mic-notice" class="notice-banner hidden">
-          Running inside an embedded frame. If your browser blocks direct microphone access, use <strong>Pop-Out Mic Bridge</strong> below.
+          Running inside an embedded frame. If your browser blocks direct microphone access, click <strong>Open Top-Level Mic Permission Bridge</strong> below.
         </div>
 
         <div class="control-group">
@@ -588,6 +595,8 @@
             <div id="host-level-fill" class="meter-fill"></div>
           </div>
           <div class="dsp-tags">
+            <span class="dsp-tag" id="host-mic-state-tag">Mic: Idle</span>
+            <span class="dsp-tag" id="host-wakelock-tag">Screen Lock: Off</span>
             <span class="dsp-tag">AGC: OFF</span>
             <span class="dsp-tag">HPF: 100 Hz</span>
             <span class="dsp-tag">Gate: -46 dB</span>
@@ -748,6 +757,9 @@
     </section>
   </main>
 
+  <!-- Hidden Muted Sink to Keep Chromium MediaStream Pull Active -->
+  <audio id="host-raw-sink" muted playsinline style="display:none;"></audio>
+
   <script>
     (function () {
       "use strict";
@@ -855,7 +867,6 @@
         },
 
         resolveShareBaseUrl() {
-          // 1. Direct top-level window URL (Standard on GitHub Pages, Netlify, Vercel, custom domains)
           if (!this.isEmbeddedFrame()) {
             const currentHref = window.location.href;
             if (this.isValidPublicBaseUrl(currentHref)) {
@@ -863,7 +874,6 @@
             }
           }
 
-          // 2. Query parameter overrides (?site=, ?url=, ?parentUrl=, ?canonical=)
           try {
             const params = new URLSearchParams(window.location.search);
             for (const key of ["site", "url", "parentUrl", "canonical"]) {
@@ -874,7 +884,6 @@
             }
           } catch (_) {}
 
-          // 3. Same-origin parent/top frame URL if accessible
           try {
             if (window.top && window.top.location && window.top.location.href) {
               if (this.isValidPublicBaseUrl(window.top.location.href)) {
@@ -891,18 +900,15 @@
             }
           } catch (_) {}
 
-          // 4. Document referrer if valid and complete
           if (document.referrer && this.isValidPublicBaseUrl(document.referrer)) {
             return this.stripHash(document.referrer);
           }
 
-          // 5. Saved manual override in SafeStorage
           const saved = SafeStorage.get("wavecast_actual_base_url");
           if (saved && this.isValidPublicBaseUrl(saved)) {
             return this.stripHash(saved);
           }
 
-          // 6. Current window.location.href as fallback only if valid (never sandbox domains)
           if (this.isValidPublicBaseUrl(window.location.href)) {
             return this.stripHash(window.location.href);
           }
@@ -945,13 +951,74 @@
       };
 
       /* =========================================================================
-       * 2. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
+       * 2. SCREEN WAKE LOCK MANAGER (Prevents Host Auto-Lock While Live)
+       * ========================================================================= */
+      class ScreenWakeLockManager {
+        constructor(onStatusChange) {
+          this.onStatusChange = onStatusChange;
+          this.sentinel = null;
+          this.shouldHold = false;
+
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && this.shouldHold && !this.sentinel) {
+              this.requestSentinel();
+            }
+          });
+        }
+
+        isSupported() {
+          return (
+            typeof navigator !== "undefined" &&
+            "wakeLock" in navigator &&
+            navigator.wakeLock &&
+            typeof navigator.wakeLock.request === "function"
+          );
+        }
+
+        async acquire() {
+          this.shouldHold = true;
+          await this.requestSentinel();
+        }
+
+        async requestSentinel() {
+          if (!this.isSupported()) {
+            if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Unsupported");
+            return;
+          }
+          if (this.sentinel) return;
+          try {
+            this.sentinel = await navigator.wakeLock.request("screen");
+            if (this.onStatusChange) this.onStatusChange(true, "Screen Lock: Active");
+            this.sentinel.addEventListener("release", () => {
+              this.sentinel = null;
+              if (this.onStatusChange) {
+                this.onStatusChange(false, this.shouldHold ? "Screen Lock: Paused" : "Screen Lock: Off");
+              }
+            });
+          } catch (_) {
+            this.sentinel = null;
+            if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Blocked");
+          }
+        }
+
+        async release() {
+          this.shouldHold = false;
+          if (this.sentinel) {
+            try {
+              await this.sentinel.release();
+            } catch (_) {}
+            this.sentinel = null;
+          }
+          if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Off");
+        }
+      }
+
+      /* =========================================================================
+       * 3. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
        * ========================================================================= */
       const PureSvgQrEncoder = (() => {
-        // Version 1..14 capacity in bytes for Error Correction Level M
         const BYTE_CAPACITIES_M = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362];
 
-        // RS block structures for EC Level M: [count1, totalCodewords1, dataCodewords1, count2, totalCodewords2, dataCodewords2]
         const RS_BLOCKS_M = {
           1:  [1, 26, 16],
           2:  [1, 44, 28],
@@ -986,12 +1053,10 @@
           14: [6, 26, 46, 66]
         };
 
-        // Precomputed BCH format info strings for EC Level M (00) + Mask 0..7
         const FORMAT_INFO_M = [
           0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0
         ];
 
-        // Version info bits for Versions 7..14
         const VERSION_INFO = {
           7:  0x07C94,
           8:  0x085BC,
@@ -1003,7 +1068,6 @@
           14: 0x0E60D
         };
 
-        // GF(256) tables with primitive polynomial 0x11D
         const EXP = new Uint8Array(512);
         const LOG = new Uint8Array(256);
         (() => {
@@ -1074,9 +1138,7 @@
             }
           };
 
-          // Byte mode indicator (0100)
           pushBits(0b0100, 4);
-          // Character count indicator (8 bits for V1-9, 16 bits for V10-14)
           pushBits(utf8.length, version >= 10 ? 16 : 8);
           for (let i = 0; i < utf8.length; i++) {
             pushBits(utf8[i], 8);
@@ -1102,7 +1164,6 @@
             padIdx++;
           }
 
-          // Split into RS blocks and interleave
           const blocks = [];
           let offset = 0;
           const groups = spec.length === 6
@@ -1138,7 +1199,7 @@
 
         function buildMatrix(version, codewords) {
           const size = version * 4 + 17;
-          const modules = Array.from({ length: size }, () => new Int8Array(size)); // 0=empty, 1=dark, -1=light
+          const modules = Array.from({ length: size }, () => new Int8Array(size));
           const isFunction = Array.from({ length: size }, () => new Uint8Array(size));
 
           const setFunc = (r, c, dark) => {
@@ -1147,7 +1208,6 @@
             isFunction[r][c] = 1;
           };
 
-          // Finder patterns + separators
           const placeFinder = (row, col) => {
             for (let dr = -1; dr <= 7; dr++) {
               for (let dc = -1; dc <= 7; dc++) {
@@ -1166,7 +1226,6 @@
           placeFinder(0, size - 7);
           placeFinder(size - 7, 0);
 
-          // Alignment patterns
           const centers = ALIGNMENT_PATTERNS[version];
           for (let i = 0; i < centers.length; i++) {
             for (let j = 0; j < centers.length; j++) {
@@ -1182,16 +1241,13 @@
             }
           }
 
-          // Timing patterns
           for (let i = 8; i < size - 8; i++) {
             if (!isFunction[6][i]) setFunc(6, i, i % 2 === 0);
             if (!isFunction[i][6]) setFunc(i, 6, i % 2 === 0);
           }
 
-          // Dark module
           setFunc(size - 8, 8, true);
 
-          // Reserve format info cells
           for (let i = 0; i < 9; i++) {
             if (i !== 6) {
               isFunction[8][i] = 1;
@@ -1203,7 +1259,6 @@
             isFunction[size - 1 - i][8] = 1;
           }
 
-          // Version info for Versions 7..14
           if (version >= 7) {
             const vBits = VERSION_INFO[version];
             for (let i = 0; i < 18; i++) {
@@ -1215,7 +1270,6 @@
             }
           }
 
-          // Zigzag data placement
           const allBits = [];
           for (const cw of codewords) {
             for (let b = 7; b >= 0; b--) allBits.push((cw >>> b) & 1);
@@ -1238,7 +1292,6 @@
             upward = !upward;
           }
 
-          // Evaluate all 8 masks & pick lowest penalty
           const applyMaskAndFormat = (maskId) => {
             const grid = modules.map((row) => Int8Array.from(row));
             for (let r = 0; r < size; r++) {
@@ -1259,7 +1312,6 @@
               }
             }
 
-            // Write MSB-to-LSB format info
             const fmt = FORMAT_INFO_M[maskId];
             for (let i = 0; i <= 5; i++) grid[8][i] = ((fmt >>> (14 - i)) & 1) ? 1 : -1;
             grid[8][7] = ((fmt >>> 8) & 1) ? 1 : -1;
@@ -1275,7 +1327,6 @@
 
           const computePenalty = (grid) => {
             let penalty = 0;
-            // Rule 1: runs of 5+ same color
             for (let r = 0; r < size; r++) {
               let runColor = grid[r][0], runLen = 1;
               for (let c = 1; c < size; c++) {
@@ -1302,7 +1353,6 @@
                 }
               }
             }
-            // Rule 2: 2x2 blocks
             for (let r = 0; r < size - 1; r++) {
               for (let c = 0; c < size - 1; c++) {
                 const v = grid[r][c];
@@ -1349,7 +1399,7 @@
       })();
 
       /* =========================================================================
-       * 3. PASSIVE 60FPS AUDIO VISUALIZER
+       * 4. PASSIVE 60FPS AUDIO VISUALIZER
        * ========================================================================= */
       class PassiveAudioVisualizer {
         constructor(canvasEl, meterFillEl) {
@@ -1420,7 +1470,7 @@
           }
           const rms = Math.sqrt(sumSq / this.timeData.length);
           const db = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
-          const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+          const pct = Math.max(0, Math.min(100, ((db + 65) / 65) * 100));
 
           if (this.meterFill) {
             this.meterFill.style.width = `${pct.toFixed(1)}%`;
@@ -1434,7 +1484,6 @@
           ctx.fillStyle = "#070b13";
           ctx.fillRect(0, 0, width, height);
 
-          // Subtle frequency bars in background
           const barCount = 48;
           const step = Math.max(1, Math.floor(this.freqData.length / barCount));
           const barWidth = width / barCount;
@@ -1445,7 +1494,6 @@
             ctx.fillRect(i * barWidth + 1, height - barH, Math.max(1, barWidth - 2), barH);
           }
 
-          // Crisp live waveform line
           ctx.lineWidth = 2.2;
           ctx.strokeStyle = "#38bdf8";
           ctx.beginPath();
@@ -1464,7 +1512,7 @@
       }
 
       /* =========================================================================
-       * 4. PEERJS LOADER (Multi-CDN Resilience)
+       * 5. PEERJS LOADER (Multi-CDN Resilience)
        * ========================================================================= */
       const PeerLoader = {
         loadPromise: null,
@@ -1504,7 +1552,7 @@
       };
 
       /* =========================================================================
-       * 5. HOST BROADCAST ENGINE (Locked DSP + Popup Bridge + WebRTC Broadcaster)
+       * 6. HOST BROADCAST ENGINE (Gesture-Safe AudioContext + Chromium Pull Fix)
        * ========================================================================= */
       class HostBroadcastEngine {
         constructor(callbacks) {
@@ -1519,6 +1567,7 @@
           this.gateGain = null;
           this.analyserNode = null;
           this.destNode = null;
+          this.silentSinkGain = null;
           this.keepaliveOsc = null;
           this.keepaliveGain = null;
           this.gateInterval = null;
@@ -1529,7 +1578,20 @@
           this.peer = null;
           this.activeCalls = new Map();
           this.bridgePopup = null;
-          this.bridgeWorkletNode = null;
+          this.bridgeNextPlayTime = 0;
+        }
+
+        ensureAudioContextSync() {
+          if (!this.audioCtx || this.audioCtx.state === "closed") {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.audioCtx = new AudioCtx();
+          }
+          if (this.audioCtx.state === "suspended") {
+            this.audioCtx.resume().catch(() => {});
+          }
+          if (!this.hpfNode) {
+            this.setupDspChain();
+          }
         }
 
         buildMicBridgePopupHtml() {
@@ -1547,19 +1609,28 @@
 <body>
   <div class="box">
     <h2>Microphone Bridge</h2>
-    <p id="msg">Click below to grant top-level microphone access and stream audio back to WaveCast Host.</p>
+    <p id="msg">Click below to grant top-level microphone access and relay live audio to WaveCast Host.</p>
     <button id="startBtn">Enable &amp; Relay Microphone</button>
   </div>
   <script>
     document.getElementById("startBtn").onclick = async () => {
       const msg = document.getElementById("msg");
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { autoGainControl: false, echoCancellation: true, noiseSuppression: true }
-        });
-        const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx({ sampleRate: 48000 });
+        if (ctx.state === "suspended") await ctx.resume();
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { autoGainControl: false, echoCancellation: true, noiseSuppression: true }
+          });
+        } catch (_) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
         const src = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(2048, 1, 1);
+        const zeroGain = ctx.createGain();
+        zeroGain.gain.value = 0;
         proc.onaudioprocess = (e) => {
           if (!window.opener || window.opener.closed) { window.close(); return; }
           const input = e.inputBuffer.getChannelData(0);
@@ -1568,7 +1639,8 @@
           window.opener.postMessage({ type: "WAVECAST_BRIDGE_PCM", sampleRate: ctx.sampleRate, pcm: copy }, "*", [copy.buffer]);
         };
         src.connect(proc);
-        proc.connect(ctx.destination);
+        proc.connect(zeroGain);
+        zeroGain.connect(ctx.destination);
         msg.textContent = "Microphone active! Keep this window open while broadcasting.";
         document.getElementById("startBtn").style.display = "none";
       } catch (err) {
@@ -1583,9 +1655,7 @@
         setupMicBridgeReceiver() {
           window.addEventListener("message", async (event) => {
             if (!event.data || event.data.type !== "WAVECAST_BRIDGE_PCM") return;
-            if (!this.audioCtx) {
-              this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            }
+            this.ensureAudioContextSync();
             if (this.audioCtx.state === "suspended") {
               await this.audioCtx.resume();
             }
@@ -1597,16 +1667,26 @@
             buf.copyToChannel(pcm, 0);
             const bufSrc = this.audioCtx.createBufferSource();
             bufSrc.buffer = buf;
-
-            if (!this.hpfNode) {
-              this.setupDspChain();
-            }
             bufSrc.connect(this.hpfNode);
-            bufSrc.start();
+
+            const now = this.audioCtx.currentTime;
+            if (this.bridgeNextPlayTime < now || this.bridgeNextPlayTime > now + 0.25) {
+              this.bridgeNextPlayTime = now + 0.02;
+            }
+            bufSrc.start(this.bridgeNextPlayTime);
+            this.bridgeNextPlayTime += buf.duration;
+
+            if (this.cb.onMicStatusChange) {
+              this.cb.onMicStatusChange("Mic: Bridge Active");
+            }
+            if (this.cb.onAnalyserReady) {
+              this.cb.onAnalyserReady(this.analyserNode);
+            }
           });
         }
 
         openMicPermissionBridge() {
+          this.ensureAudioContextSync();
           const html = this.buildMicBridgePopupHtml();
           const blob = new Blob([html], { type: "text/html" });
           const url = URL.createObjectURL(blob);
@@ -1614,33 +1694,27 @@
         }
 
         setupDspChain() {
-          if (!this.audioCtx) {
-            this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-          }
-
-          // 100 Hz High-Pass Filter (Locked)
           this.hpfNode = this.audioCtx.createBiquadFilter();
           this.hpfNode.type = "highpass";
           this.hpfNode.frequency.value = 100;
           this.hpfNode.Q.value = 0.707;
 
-          // 45% Default Sensitivity Gain (Locked)
           this.sensitivityGain = this.audioCtx.createGain();
           this.sensitivityGain.gain.value = this.sensitivityPercent / 100;
 
-          // -46 dB Ambient Noise Gate Gain Node
           this.gateGain = this.audioCtx.createGain();
           this.gateGain.gain.value = 1.0;
 
-          // Analyser for 60fps meter + gate detection
           this.analyserNode = this.audioCtx.createAnalyser();
           this.analyserNode.fftSize = 1024;
           this.analyserNode.smoothingTimeConstant = 0.75;
 
-          // Outbound WebRTC MediaStreamDestination
           this.destNode = this.audioCtx.createMediaStreamDestination();
 
-          // Continuous ultra-quiet keepalive oscillator so WebRTC audio track stays live on iOS/Android
+          this.silentSinkGain = this.audioCtx.createGain();
+          this.silentSinkGain.gain.value = 0;
+          this.silentSinkGain.connect(this.audioCtx.destination);
+
           this.keepaliveOsc = this.audioCtx.createOscillator();
           this.keepaliveOsc.frequency.value = 20;
           this.keepaliveGain = this.audioCtx.createGain();
@@ -1649,14 +1723,14 @@
           this.keepaliveGain.connect(this.destNode);
           this.keepaliveOsc.start();
 
-          // Wire DSP graph
           this.hpfNode.connect(this.sensitivityGain);
           this.sensitivityGain.connect(this.analyserNode);
           this.analyserNode.connect(this.gateGain);
           this.gateGain.connect(this.destNode);
+          this.analyserNode.connect(this.silentSinkGain);
 
-          // Ambient Noise Gate Loop (-46 dB threshold)
           const timeBuf = new Float32Array(this.analyserNode.fftSize);
+          if (this.gateInterval) clearInterval(this.gateInterval);
           this.gateInterval = setInterval(() => {
             if (!this.analyserNode || !this.gateGain || !this.audioCtx) return;
             this.analyserNode.getFloatTimeDomainData(timeBuf);
@@ -1678,18 +1752,77 @@
           }
         }
 
+        async attachMicrophoneStream(deviceId = "") {
+          this.ensureAudioContextSync();
+
+          if (this.sourceNode) {
+            try { this.sourceNode.disconnect(); } catch (_) {}
+            this.sourceNode = null;
+          }
+          if (this.rawStream) {
+            this.rawStream.getTracks().forEach((t) => t.stop());
+            this.rawStream = null;
+          }
+
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Browser mediaDevices API unavailable in this context.");
+          }
+
+          const primaryConstraints = {
+            audio: {
+              autoGainControl: false,
+              echoCancellation: true,
+              noiseSuppression: true,
+              ...(deviceId ? { deviceId: { ideal: deviceId } } : {})
+            }
+          };
+
+          try {
+            this.rawStream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
+          } catch (_) {
+            this.rawStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+
+          const track = this.rawStream.getAudioTracks()[0];
+          if (track) {
+            track.enabled = true;
+            if (this.cb.onMicStatusChange) {
+              const shortLabel = (track.label || "Active Mic").slice(0, 26);
+              this.cb.onMicStatusChange(`Mic: ${shortLabel}`);
+            }
+          }
+
+          const rawSink = document.getElementById("host-raw-sink");
+          if (rawSink) {
+            rawSink.srcObject = this.rawStream;
+            rawSink.muted = true;
+            rawSink.play().catch(() => {});
+          }
+
+          if (this.audioCtx.state === "suspended") {
+            await this.audioCtx.resume();
+          }
+
+          this.sourceNode = this.audioCtx.createMediaStreamSource(this.rawStream);
+          this.sourceNode.connect(this.hpfNode);
+
+          if (this.cb.onAnalyserReady) {
+            this.cb.onAnalyserReady(this.analyserNode);
+          }
+        }
+
         async startBroadcast(deviceId = "") {
           if (this.isLive) return;
+
+          this.ensureAudioContextSync();
 
           this.roomCode = Utils.generateRoomCode();
           this.isLive = true;
 
-          // Immediately trigger QR generation & UI transition on GO LIVE NOW
           if (this.cb.onLiveStarted) {
             this.cb.onLiveStarted(this.roomCode);
           }
 
-          // Start broadcast timer
           this.startTime = Date.now();
           this.timerInterval = setInterval(() => {
             const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
@@ -1697,40 +1830,16 @@
           }, 1000);
 
           try {
-            if (!this.audioCtx) {
-              this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            }
-            if (this.audioCtx.state === "suspended") {
-              await this.audioCtx.resume();
-            }
-
-            if (!this.hpfNode) {
-              this.setupDspChain();
-            }
-
-            const constraints = {
-              audio: {
-                autoGainControl: false,
-                echoCancellation: true,
-                noiseSuppression: true,
-                ...(deviceId ? { deviceId: { exact: deviceId } } : {})
-              }
-            };
-
-            this.rawStream = await navigator.mediaDevices.getUserMedia(constraints);
-            this.sourceNode = this.audioCtx.createMediaStreamSource(this.rawStream);
-            this.sourceNode.connect(this.hpfNode);
-
-            if (this.cb.onAnalyserReady) {
-              this.cb.onAnalyserReady(this.analyserNode);
-            }
+            await this.attachMicrophoneStream(deviceId);
           } catch (micErr) {
+            if (this.cb.onMicStatusChange) {
+              this.cb.onMicStatusChange("Mic: Blocked / Bridge Needed");
+            }
             if (this.cb.onError) {
-              this.cb.onError(`Microphone capture warning: ${micErr.message}. Use the Top-Level Mic Permission Bridge if inside an iframe.`);
+              this.cb.onError(`Microphone capture warning: ${micErr.message}. Click "Open Top-Level Mic Permission Bridge" below.`);
             }
           }
 
-          // Initialize PeerJS WebRTC Signaling Room
           try {
             const PeerClass = await PeerLoader.ensureLoaded();
             const hostPeerId = `wavecast-live-room-${this.roomCode}`;
@@ -1814,6 +1923,9 @@
             this.rawStream.getTracks().forEach((t) => t.stop());
             this.rawStream = null;
           }
+          const rawSink = document.getElementById("host-raw-sink");
+          if (rawSink) rawSink.srcObject = null;
+
           if (this.keepaliveOsc) {
             try { this.keepaliveOsc.stop(); } catch (_) {}
             this.keepaliveOsc = null;
@@ -1827,6 +1939,7 @@
           this.gateGain = null;
           this.analyserNode = null;
           this.destNode = null;
+          this.silentSinkGain = null;
 
           if (this.cb.onBroadcastStopped) {
             this.cb.onBroadcastStopped();
@@ -1835,7 +1948,7 @@
       }
 
       /* =========================================================================
-       * 6. LISTENER CLIENT ENGINE (Strict Receiver + Autoplay Unlock + Reconnect)
+       * 7. LISTENER CLIENT ENGINE (Strict Receiver + Autoplay Unlock + Reconnect)
        * ========================================================================= */
       class ListenerClientEngine {
         constructor(callbacks) {
@@ -1942,12 +2055,9 @@
                   audioEl.srcObject = stream;
                   try {
                     await audioEl.play();
-                  } catch (_) {
-                    // Mobile autoplay requires user tap on "TAP TO ENABLE LIVE AUDIO"
-                  }
+                  } catch (_) {}
                 }
 
-                // Wire analyser for listener visual meter
                 try {
                   if (!this.audioCtx) {
                     this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2019,7 +2129,7 @@
       }
 
       /* =========================================================================
-       * 7. APPLICATION UI CONTROLLER & BOOTSTRAP
+       * 8. APPLICATION UI CONTROLLER & BOOTSTRAP
        * ========================================================================= */
       const els = {
         viewHost: document.getElementById("view-host"),
@@ -2032,6 +2142,8 @@
         // Host elements
         hostIframeMicNotice: document.getElementById("host-iframe-mic-notice"),
         hostGateBadge: document.getElementById("host-gate-badge"),
+        hostMicStateTag: document.getElementById("host-mic-state-tag"),
+        hostWakeLockTag: document.getElementById("host-wakelock-tag"),
         micDeviceSelect: document.getElementById("mic-device-select"),
         btnRefreshMics: document.getElementById("btn-refresh-mics"),
         hostVisualizerCanvas: document.getElementById("host-visualizer-canvas"),
@@ -2081,12 +2193,17 @@
       const hostVisualizer = new PassiveAudioVisualizer(els.hostVisualizerCanvas, els.hostLevelFill);
       const listenerVisualizer = new PassiveAudioVisualizer(els.listenerVisualizerCanvas, els.listenerLevelFill);
 
+      const wakeLockManager = new ScreenWakeLockManager((isActive, label) => {
+        if (!els.hostWakeLockTag) return;
+        els.hostWakeLockTag.textContent = label;
+        els.hostWakeLockTag.classList.toggle("wake-active", isActive);
+      });
+
       function setGlobalStatus(mode, text) {
         els.globalStatusPill.className = "status-pill" + (mode ? ` ${mode}` : "");
         els.globalStatusText.textContent = text;
       }
 
-      // Automatic QR Stage Renderer (Locked-in behavior on GO LIVE NOW)
       function updateHostStageQrState(roomCode) {
         if (!roomCode) {
           els.hostQrStage.classList.remove("active");
@@ -2099,7 +2216,6 @@
 
         const listenerUrl = Utils.buildListenerUrl(roomCode);
         if (!listenerUrl) {
-          // Only reached if embedded inside a sandboxed frame without a known public URL
           els.hostQrStage.classList.remove("active");
           els.qrIdleState.classList.add("hidden");
           els.qrLiveState.classList.add("hidden");
@@ -2136,6 +2252,9 @@
         onSignalingReady(roomCode) {
           setGlobalStatus("live", `LIVE • Room ${roomCode}`);
         },
+        onMicStatusChange(statusText) {
+          els.hostMicStateTag.textContent = statusText;
+        },
         onAnalyserReady(analyser) {
           hostVisualizer.attachAnalyser(analyser, (db) => {
             els.hostDbReadout.textContent = db > -95 ? `Level: ${db.toFixed(1)} dB` : "Level: -∞ dB";
@@ -2162,10 +2281,12 @@
           els.btnMicBridge.classList.remove("hidden");
         },
         onBroadcastStopped() {
+          wakeLockManager.release();
           hostVisualizer.stop();
           els.btnStopLive.classList.add("hidden");
           els.btnGoLive.classList.remove("hidden");
           els.hostTimer.textContent = "00:00";
+          els.hostMicStateTag.textContent = "Mic: Idle";
           els.hostDbReadout.textContent = "Level: -∞ dB";
           els.hostGateBadge.textContent = "GATED (-46 dB)";
           els.hostGateBadge.className = "badge gate-closed";
@@ -2206,6 +2327,18 @@
       // Host Event Bindings
       els.btnRefreshMics.addEventListener("click", populateMicrophones);
 
+      els.micDeviceSelect.addEventListener("change", async () => {
+        if (hostEngine.isLive) {
+          try {
+            await hostEngine.attachMicrophoneStream(els.micDeviceSelect.value);
+            els.hostErrorBox.classList.add("hidden");
+          } catch (err) {
+            els.hostErrorBox.textContent = `Could not switch microphone: ${err.message}`;
+            els.hostErrorBox.classList.remove("hidden");
+          }
+        }
+      });
+
       els.micSensitivitySlider.addEventListener("input", (e) => {
         const val = Number(e.target.value);
         els.micSensitivityVal.textContent = `${val}%`;
@@ -2213,6 +2346,8 @@
       });
 
       els.btnGoLive.addEventListener("click", async () => {
+        // Acquire Screen Wake Lock synchronously inside the user gesture
+        wakeLockManager.acquire();
         await hostEngine.startBroadcast(els.micDeviceSelect.value);
         populateMicrophones();
       });
@@ -2310,7 +2445,7 @@
         const route = Utils.parseStartupRoute();
 
         if (route.role === "listener") {
-          // Strict Listener-Only QR Mode: zero host controls visible
+          wakeLockManager.release();
           els.viewHost.classList.add("hidden");
           els.btnSwitchListenerMode.classList.add("hidden");
           els.viewListener.classList.remove("hidden");
@@ -2327,7 +2462,6 @@
             setGlobalStatus("", "Enter Room Code");
           }
         } else {
-          // Host-First Default Mode
           els.viewListener.classList.add("hidden");
           els.viewHost.classList.remove("hidden");
           els.btnSwitchListenerMode.classList.remove("hidden");
@@ -2341,6 +2475,10 @@
           }
         }
       }
+
+      window.addEventListener("beforeunload", () => {
+        wakeLockManager.release();
+      });
 
       window.addEventListener("hashchange", applyRoute);
       applyRoute();
