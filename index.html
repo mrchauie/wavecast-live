@@ -249,6 +249,23 @@
       box-shadow: 0 10px 25px -6px rgba(244, 63, 94, 0.45);
     }
 
+    .btn-record {
+      background: rgba(244, 63, 94, 0.14);
+      color: #fda4af;
+      border-color: rgba(244, 63, 94, 0.45);
+    }
+
+    .btn-record:hover:not(:disabled) {
+      background: rgba(244, 63, 94, 0.24);
+    }
+
+    .btn-record.recording-active {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 8px 22px -4px rgba(244, 63, 94, 0.6);
+    }
+
     .btn-secondary {
       background: var(--bg-elevated);
       color: var(--text-primary);
@@ -267,6 +284,19 @@
 
     .btn-block {
       width: 100%;
+    }
+
+    .rec-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #f43f5e;
+      display: inline-block;
+    }
+
+    .recording-active .rec-dot {
+      background: #ffffff;
+      animation: pulseDot 1s infinite;
     }
 
     /* Controls & Sliders */
@@ -370,6 +400,44 @@
       background: rgba(16, 185, 129, 0.14);
       border-color: rgba(16, 185, 129, 0.35);
       font-weight: 600;
+    }
+
+    /* Recording Drawer / Saved File Box */
+    .recording-panel {
+      margin-top: 16px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      text-align: left;
+    }
+
+    .recording-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .recording-meta {
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .saved-clip-box {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .saved-clip-box audio {
+      width: 100%;
+      height: 36px;
+      margin: 8px 0;
+      border-radius: 8px;
     }
 
     /* QR Stage */
@@ -626,6 +694,25 @@
           </button>
         </div>
 
+        <!-- Host Session Recording Controls -->
+        <div class="recording-panel">
+          <div class="recording-header">
+            <span style="font-size:0.86rem; font-weight:700;">Session Audio Recording</span>
+            <span class="recording-meta" id="host-rec-status">Ready (Go Live to record)</span>
+          </div>
+          <button type="button" id="btn-host-record" class="btn btn-record btn-block btn-sm" disabled>
+            <span class="rec-dot"></span>
+            <span id="btn-host-record-label">Record Broadcast Audio</span>
+          </button>
+          <div id="host-saved-clip-box" class="saved-clip-box hidden">
+            <div class="recording-meta" id="host-saved-clip-meta">Saved session ready</div>
+            <audio id="host-saved-audio-preview" controls preload="metadata"></audio>
+            <a id="btn-host-download-clip" class="btn btn-primary btn-block btn-sm" download="wavecast-host-recording.webm">
+              Download Audio File
+            </a>
+          </div>
+        </div>
+
         <div id="host-error-box" class="error-banner hidden"></div>
 
         <div class="stats-row">
@@ -746,6 +833,25 @@
         <button type="button" id="btn-listener-reconnect" class="btn btn-secondary btn-sm">
           Reconnect Stream
         </button>
+      </div>
+
+      <!-- Listener Phone Recording Controls -->
+      <div class="recording-panel">
+        <div class="recording-header">
+          <span style="font-size:0.84rem; font-weight:700;">Save Audio to Phone</span>
+          <span class="recording-meta" id="listener-rec-status">Waiting for audio stream</span>
+        </div>
+        <button type="button" id="btn-listener-record" class="btn btn-record btn-block btn-sm" disabled>
+          <span class="rec-dot"></span>
+          <span id="btn-listener-record-label">Record Live Stream</span>
+        </button>
+        <div id="listener-saved-clip-box" class="saved-clip-box hidden">
+          <div class="recording-meta" id="listener-saved-clip-meta">Saved clip ready</div>
+          <audio id="listener-saved-audio-preview" controls preload="metadata"></audio>
+          <a id="btn-listener-download-clip" class="btn btn-primary btn-block btn-sm" download="wavecast-listener-recording.webm">
+            Download Audio File
+          </a>
+        </div>
       </div>
 
       <div id="listener-status-detail" style="margin-top:14px; font-size:0.8rem; color:var(--text-secondary);">
@@ -947,11 +1053,164 @@
           const mins = Math.floor(totalSeconds / 60);
           const secs = totalSeconds % 60;
           return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+        },
+
+        formatTimestampForFilename() {
+          const d = new Date();
+          const pad = (n) => String(n).padStart(2, "0");
+          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
+        },
+
+        formatBytes(bytes) {
+          if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+          if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+          return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
         }
       };
 
       /* =========================================================================
-       * 2. SCREEN WAKE LOCK MANAGER (Prevents Host Auto-Lock While Live)
+       * 2. CROSS-BROWSER BROADCAST AUDIO RECORDER (Host & Listener)
+       * ========================================================================= */
+      class BroadcastAudioRecorder {
+        constructor(rolePrefix, callbacks) {
+          this.rolePrefix = rolePrefix; // "host" or "listener"
+          this.cb = callbacks;
+          this.recorder = null;
+          this.chunks = [];
+          this.isRecording = false;
+          this.startTime = 0;
+          this.timerId = null;
+          this.totalBytes = 0;
+          this.activeObjectUrl = null;
+          this.roomCode = "ROOM";
+        }
+
+        static isSupported() {
+          return typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
+        }
+
+        static getBestMimeConfig() {
+          if (!BroadcastAudioRecorder.isSupported() || typeof MediaRecorder.isTypeSupported !== "function") {
+            return { mimeType: "", ext: "webm" };
+          }
+          const candidates = [
+            { mimeType: "audio/webm;codecs=opus", ext: "webm" },
+            { mimeType: "audio/webm", ext: "webm" },
+            { mimeType: "audio/mp4;codecs=mp4a.40.2", ext: "m4a" },
+            { mimeType: "audio/mp4", ext: "m4a" },
+            { mimeType: "audio/ogg;codecs=opus", ext: "ogg" }
+          ];
+          for (const item of candidates) {
+            if (MediaRecorder.isTypeSupported(item.mimeType)) {
+              return item;
+            }
+          }
+          return { mimeType: "", ext: "webm" };
+        }
+
+        start(mediaStream, roomCode = "ROOM") {
+          if (this.isRecording) return false;
+          if (!BroadcastAudioRecorder.isSupported()) {
+            if (this.cb.onError) this.cb.onError("Audio recording is not supported in this browser.");
+            return false;
+          }
+          if (!mediaStream || mediaStream.getAudioTracks().length === 0) {
+            if (this.cb.onError) this.cb.onError("No active audio stream available to record yet.");
+            return false;
+          }
+
+          this.roomCode = roomCode || "ROOM";
+          this.chunks = [];
+          this.totalBytes = 0;
+          const config = BroadcastAudioRecorder.getBestMimeConfig();
+
+          try {
+            this.recorder = config.mimeType
+              ? new MediaRecorder(mediaStream, { mimeType: config.mimeType })
+              : new MediaRecorder(mediaStream);
+          } catch (_) {
+            this.recorder = new MediaRecorder(mediaStream);
+          }
+
+          this.recorder.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0) {
+              this.chunks.push(event.data);
+              this.totalBytes += event.data.size;
+            }
+          };
+
+          this.recorder.onstop = () => {
+            this.isRecording = false;
+            if (this.timerId) {
+              clearInterval(this.timerId);
+              this.timerId = null;
+            }
+
+            const actualMime = (this.recorder && this.recorder.mimeType) || config.mimeType || "audio/webm";
+            const ext = actualMime.includes("mp4") ? "m4a" : actualMime.includes("ogg") ? "ogg" : "webm";
+            const blob = new Blob(this.chunks, { type: actualMime });
+
+            if (this.activeObjectUrl) {
+              try { URL.revokeObjectURL(this.activeObjectUrl); } catch (_) {}
+            }
+            this.activeObjectUrl = URL.createObjectURL(blob);
+
+            const filename = `wavecast-${this.rolePrefix}-${this.roomCode}-${Utils.formatTimestampForFilename()}.${ext}`;
+            const durationSec = Math.max(1, Math.floor((Date.now() - this.startTime) / 1000));
+
+            // Attempt automatic download
+            try {
+              const a = document.createElement("a");
+              a.href = this.activeObjectUrl;
+              a.download = filename;
+              a.style.display = "none";
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+            } catch (_) {}
+
+            if (this.cb.onRecordingSaved) {
+              this.cb.onRecordingSaved({
+                url: this.activeObjectUrl,
+                filename,
+                sizeLabel: Utils.formatBytes(blob.size),
+                durationLabel: Utils.formatDuration(durationSec)
+              });
+            }
+          };
+
+          this.recorder.start(1000); // Collect 1-second chunks for safety
+          this.isRecording = true;
+          this.startTime = Date.now();
+
+          if (this.cb.onRecordingStarted) {
+            this.cb.onRecordingStarted();
+          }
+
+          this.timerId = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+            if (this.cb.onRecordingTick) {
+              this.cb.onRecordingTick(Utils.formatDuration(elapsed), Utils.formatBytes(this.totalBytes));
+            }
+          }, 500);
+
+          return true;
+        }
+
+        stop() {
+          if (!this.isRecording || !this.recorder) return;
+          try {
+            if (this.recorder.state !== "inactive") {
+              this.recorder.stop();
+            }
+          } catch (_) {
+            this.isRecording = false;
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 3. SCREEN WAKE LOCK MANAGER (Prevents Host Auto-Lock While Live)
        * ========================================================================= */
       class ScreenWakeLockManager {
         constructor(onStatusChange) {
@@ -1014,7 +1273,7 @@
       }
 
       /* =========================================================================
-       * 3. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
+       * 4. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
        * ========================================================================= */
       const PureSvgQrEncoder = (() => {
         const BYTE_CAPACITIES_M = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362];
@@ -1399,7 +1658,7 @@
       })();
 
       /* =========================================================================
-       * 4. PASSIVE 60FPS AUDIO VISUALIZER
+       * 5. PASSIVE 60FPS AUDIO VISUALIZER
        * ========================================================================= */
       class PassiveAudioVisualizer {
         constructor(canvasEl, meterFillEl) {
@@ -1512,7 +1771,7 @@
       }
 
       /* =========================================================================
-       * 5. PEERJS LOADER (Multi-CDN Resilience)
+       * 6. PEERJS LOADER (Multi-CDN Resilience)
        * ========================================================================= */
       const PeerLoader = {
         loadPromise: null,
@@ -1552,7 +1811,7 @@
       };
 
       /* =========================================================================
-       * 6. HOST BROADCAST ENGINE (Gesture-Safe AudioContext + Chromium Pull Fix)
+       * 7. HOST BROADCAST ENGINE (Gesture-Safe AudioContext + Chromium Pull Fix)
        * ========================================================================= */
       class HostBroadcastEngine {
         constructor(callbacks) {
@@ -1820,7 +2079,7 @@
           this.isLive = true;
 
           if (this.cb.onLiveStarted) {
-            this.cb.onLiveStarted(this.roomCode);
+            this.cb.onLiveStarted(this.roomCode, this.destNode ? this.destNode.stream : null);
           }
 
           this.startTime = Date.now();
@@ -1900,6 +2159,10 @@
         }
 
         stopBroadcast() {
+          if (this.cb.onBeforeBroadcastStop) {
+            this.cb.onBeforeBroadcastStop();
+          }
+
           this.isLive = false;
           if (this.timerInterval) {
             clearInterval(this.timerInterval);
@@ -1948,7 +2211,7 @@
       }
 
       /* =========================================================================
-       * 7. LISTENER CLIENT ENGINE (Strict Receiver + Autoplay Unlock + Reconnect)
+       * 8. LISTENER CLIENT ENGINE (Strict Receiver + Recording Bus + Reconnect)
        * ========================================================================= */
       class ListenerClientEngine {
         constructor(callbacks) {
@@ -1959,15 +2222,37 @@
           this.activeCall = null;
           this.remoteStream = null;
           this.audioCtx = null;
+          this.streamSourceNode = null;
           this.analyserNode = null;
+          this.recordDestNode = null;
           this.reconnectTimer = null;
           this.isConnected = false;
         }
 
-        async unlockAudioContextAndPlayer(audioEl) {
-          if (!this.audioCtx) {
-            this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        ensureListenerAudioGraph() {
+          if (!this.audioCtx || this.audioCtx.state === "closed") {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.audioCtx = new AudioCtx();
           }
+          if (!this.analyserNode) {
+            this.analyserNode = this.audioCtx.createAnalyser();
+            this.analyserNode.fftSize = 512;
+          }
+          if (!this.recordDestNode) {
+            this.recordDestNode = this.audioCtx.createMediaStreamDestination();
+            // Subtle keepalive on recording bus so recorder stays valid even during reconnects
+            const osc = this.audioCtx.createOscillator();
+            const g = this.audioCtx.createGain();
+            osc.frequency.value = 20;
+            g.gain.value = 0.00001;
+            osc.connect(g);
+            g.connect(this.recordDestNode);
+            osc.start();
+          }
+        }
+
+        async unlockAudioContextAndPlayer(audioEl) {
+          this.ensureListenerAudioGraph();
           if (this.audioCtx.state === "suspended") {
             await this.audioCtx.resume();
           }
@@ -1983,8 +2268,8 @@
         }
 
         playTestChime() {
-          const ctx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-          this.audioCtx = ctx;
+          this.ensureListenerAudioGraph();
+          const ctx = this.audioCtx;
           if (ctx.state === "suspended") ctx.resume();
 
           const now = ctx.currentTime;
@@ -2059,15 +2344,23 @@
                 }
 
                 try {
-                  if (!this.audioCtx) {
-                    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                  this.ensureListenerAudioGraph();
+                  if (this.streamSourceNode) {
+                    try { this.streamSourceNode.disconnect(); } catch (_) {}
                   }
-                  const src = this.audioCtx.createMediaStreamSource(stream);
-                  this.analyserNode = this.audioCtx.createAnalyser();
-                  this.analyserNode.fftSize = 512;
-                  src.connect(this.analyserNode);
+                  this.streamSourceNode = this.audioCtx.createMediaStreamSource(stream);
+                  this.streamSourceNode.connect(this.analyserNode);
+                  this.streamSourceNode.connect(this.recordDestNode);
+
                   if (this.cb.onAnalyserReady) this.cb.onAnalyserReady(this.analyserNode);
-                } catch (_) {}
+                  if (this.cb.onRecordStreamReady) {
+                    this.cb.onRecordStreamReady(this.recordDestNode.stream, this.roomCode);
+                  }
+                } catch (_) {
+                  if (this.cb.onRecordStreamReady) {
+                    this.cb.onRecordStreamReady(stream, this.roomCode);
+                  }
+                }
 
                 if (this.cb.onStatusChange) {
                   this.cb.onStatusChange("live", `Connected Live • Room ${this.roomCode}`);
@@ -2129,7 +2422,7 @@
       }
 
       /* =========================================================================
-       * 8. APPLICATION UI CONTROLLER & BOOTSTRAP
+       * 9. APPLICATION UI CONTROLLER & BOOTSTRAP
        * ========================================================================= */
       const els = {
         viewHost: document.getElementById("view-host"),
@@ -2157,6 +2450,15 @@
         hostErrorBox: document.getElementById("host-error-box"),
         hostListenerCount: document.getElementById("host-listener-count"),
         hostTimer: document.getElementById("host-timer"),
+
+        // Host Recording elements
+        hostRecStatus: document.getElementById("host-rec-status"),
+        btnHostRecord: document.getElementById("btn-host-record"),
+        btnHostRecordLabel: document.getElementById("btn-host-record-label"),
+        hostSavedClipBox: document.getElementById("host-saved-clip-box"),
+        hostSavedClipMeta: document.getElementById("host-saved-clip-meta"),
+        hostSavedAudioPreview: document.getElementById("host-saved-audio-preview"),
+        btnHostDownloadClip: document.getElementById("btn-host-download-clip"),
 
         // QR Stage elements
         qrStatusBadge: document.getElementById("qr-status-badge"),
@@ -2187,7 +2489,16 @@
         btnTestPhoneSpeaker: document.getElementById("btn-test-phone-speaker"),
         btnListenerReconnect: document.getElementById("btn-listener-reconnect"),
         listenerStatusDetail: document.getElementById("listener-status-detail"),
-        listenerAudioPlayer: document.getElementById("listener-audio-player")
+        listenerAudioPlayer: document.getElementById("listener-audio-player"),
+
+        // Listener Recording elements
+        listenerRecStatus: document.getElementById("listener-rec-status"),
+        btnListenerRecord: document.getElementById("btn-listener-record"),
+        btnListenerRecordLabel: document.getElementById("btn-listener-record-label"),
+        listenerSavedClipBox: document.getElementById("listener-saved-clip-box"),
+        listenerSavedClipMeta: document.getElementById("listener-saved-clip-meta"),
+        listenerSavedAudioPreview: document.getElementById("listener-saved-audio-preview"),
+        btnListenerDownloadClip: document.getElementById("btn-listener-download-clip")
       };
 
       const hostVisualizer = new PassiveAudioVisualizer(els.hostVisualizerCanvas, els.hostLevelFill);
@@ -2197,6 +2508,57 @@
         if (!els.hostWakeLockTag) return;
         els.hostWakeLockTag.textContent = label;
         els.hostWakeLockTag.classList.toggle("wake-active", isActive);
+      });
+
+      // Host Audio Recorder
+      const hostRecorder = new BroadcastAudioRecorder("host", {
+        onRecordingStarted() {
+          els.btnHostRecord.classList.add("recording-active");
+          els.btnHostRecordLabel.textContent = "Stop & Save Recording";
+          els.hostRecStatus.textContent = "REC 00:00";
+        },
+        onRecordingTick(durationLabel, sizeLabel) {
+          els.hostRecStatus.textContent = `REC ${durationLabel} • ${sizeLabel}`;
+        },
+        onRecordingSaved({ url, filename, sizeLabel, durationLabel }) {
+          els.btnHostRecord.classList.remove("recording-active");
+          els.btnHostRecordLabel.textContent = "Record Broadcast Audio";
+          els.hostRecStatus.textContent = `Saved (${durationLabel})`;
+          els.hostSavedClipMeta.textContent = `${filename} (${durationLabel} • ${sizeLabel})`;
+          els.hostSavedAudioPreview.src = url;
+          els.btnHostDownloadClip.href = url;
+          els.btnHostDownloadClip.download = filename;
+          els.hostSavedClipBox.classList.remove("hidden");
+        },
+        onError(msg) {
+          els.hostRecStatus.textContent = msg;
+        }
+      });
+
+      // Listener Audio Recorder
+      let activeListenerRecordStream = null;
+      const listenerRecorder = new BroadcastAudioRecorder("listener", {
+        onRecordingStarted() {
+          els.btnListenerRecord.classList.add("recording-active");
+          els.btnListenerRecordLabel.textContent = "Stop & Save Recording";
+          els.listenerRecStatus.textContent = "REC 00:00";
+        },
+        onRecordingTick(durationLabel, sizeLabel) {
+          els.listenerRecStatus.textContent = `REC ${durationLabel} • ${sizeLabel}`;
+        },
+        onRecordingSaved({ url, filename, sizeLabel, durationLabel }) {
+          els.btnListenerRecord.classList.remove("recording-active");
+          els.btnListenerRecordLabel.textContent = "Record Live Stream";
+          els.listenerRecStatus.textContent = `Saved (${durationLabel})`;
+          els.listenerSavedClipMeta.textContent = `${filename} (${durationLabel} • ${sizeLabel})`;
+          els.listenerSavedAudioPreview.src = url;
+          els.btnListenerDownloadClip.href = url;
+          els.btnListenerDownloadClip.download = filename;
+          els.listenerSavedClipBox.classList.remove("hidden");
+        },
+        onError(msg) {
+          els.listenerRecStatus.textContent = msg;
+        }
       });
 
       function setGlobalStatus(mode, text) {
@@ -2246,6 +2608,10 @@
           els.btnGoLive.classList.add("hidden");
           els.btnStopLive.classList.remove("hidden");
           els.hostErrorBox.classList.add("hidden");
+          els.btnHostRecord.disabled = false;
+          if (!hostRecorder.isRecording) {
+            els.hostRecStatus.textContent = "Ready to record";
+          }
           setGlobalStatus("live", `LIVE • Room ${roomCode}`);
           updateHostStageQrState(roomCode);
         },
@@ -2280,11 +2646,18 @@
           els.hostErrorBox.classList.remove("hidden");
           els.btnMicBridge.classList.remove("hidden");
         },
+        onBeforeBroadcastStop() {
+          if (hostRecorder.isRecording) {
+            hostRecorder.stop();
+          }
+        },
         onBroadcastStopped() {
           wakeLockManager.release();
           hostVisualizer.stop();
           els.btnStopLive.classList.add("hidden");
           els.btnGoLive.classList.remove("hidden");
+          els.btnHostRecord.disabled = true;
+          els.hostRecStatus.textContent = "Ready (Go Live to record)";
           els.hostTimer.textContent = "00:00";
           els.hostMicStateTag.textContent = "Mic: Idle";
           els.hostDbReadout.textContent = "Level: -∞ dB";
@@ -2304,6 +2677,13 @@
         },
         onAnalyserReady(analyser) {
           listenerVisualizer.attachAnalyser(analyser);
+        },
+        onRecordStreamReady(stream) {
+          activeListenerRecordStream = stream;
+          els.btnListenerRecord.disabled = false;
+          if (!listenerRecorder.isRecording) {
+            els.listenerRecStatus.textContent = "Ready to save";
+          }
         }
       });
 
@@ -2346,7 +2726,6 @@
       });
 
       els.btnGoLive.addEventListener("click", async () => {
-        // Acquire Screen Wake Lock synchronously inside the user gesture
         wakeLockManager.acquire();
         await hostEngine.startBroadcast(els.micDeviceSelect.value);
         populateMicrophones();
@@ -2354,6 +2733,14 @@
 
       els.btnStopLive.addEventListener("click", () => {
         hostEngine.stopBroadcast();
+      });
+
+      els.btnHostRecord.addEventListener("click", () => {
+        if (hostRecorder.isRecording) {
+          hostRecorder.stop();
+        } else if (hostEngine.destNode && hostEngine.destNode.stream) {
+          hostRecorder.start(hostEngine.destNode.stream, hostEngine.roomCode);
+        }
       });
 
       els.btnMicBridge.addEventListener("click", () => {
@@ -2367,122 +2754,4 @@
           return;
         }
         if (Utils.isValidPublicBaseUrl(val)) {
-          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val));
-          els.sandboxUrlWarning.classList.add("hidden");
-          if (hostEngine.isLive && hostEngine.roomCode) {
-            updateHostStageQrState(hostEngine.roomCode);
-          }
-        } else {
-          els.sandboxUrlWarning.textContent = "Enter a complete public HTTPS URL (sandbox or incomplete URLs cannot be used).";
-          els.sandboxUrlWarning.classList.remove("hidden");
-        }
-      });
-
-      els.btnCopyListenerLink.addEventListener("click", async () => {
-        const url = els.liveShareUrlText.textContent;
-        if (!url) return;
-        try {
-          await navigator.clipboard.writeText(url);
-          els.btnCopyListenerLink.textContent = "Copied!";
-          setTimeout(() => { els.btnCopyListenerLink.textContent = "Copy Listener Link"; }, 1800);
-        } catch (_) {}
-      });
-
-      els.btnOpenListenerPreview.addEventListener("click", () => {
-        const url = els.liveShareUrlText.textContent;
-        if (url) window.open(url, "_blank", "noopener");
-      });
-
-      // Listener Event Bindings
-      els.btnEnableListenerAudio.addEventListener("click", async () => {
-        await listenerEngine.unlockAudioContextAndPlayer(els.listenerAudioPlayer);
-        els.btnEnableListenerAudio.textContent = "LIVE AUDIO ENABLED";
-        els.btnEnableListenerAudio.style.animation = "none";
-        els.btnEnableListenerAudio.style.background = "linear-gradient(135deg, #10b981, #059669)";
-      });
-
-      els.listenerVolumeSlider.addEventListener("input", (e) => {
-        const pct = Number(e.target.value);
-        els.listenerVolumeVal.textContent = `${pct}%`;
-        els.listenerAudioPlayer.volume = pct / 100;
-        if (pct > 0 && els.listenerAudioPlayer.muted) {
-          els.listenerAudioPlayer.muted = false;
-          els.btnListenerMute.textContent = "Mute";
-        }
-      });
-
-      els.btnListenerMute.addEventListener("click", () => {
-        els.listenerAudioPlayer.muted = !els.listenerAudioPlayer.muted;
-        els.btnListenerMute.textContent = els.listenerAudioPlayer.muted ? "Unmute" : "Mute";
-      });
-
-      els.btnTestPhoneSpeaker.addEventListener("click", () => {
-        listenerEngine.playTestChime();
-      });
-
-      els.btnListenerReconnect.addEventListener("click", () => {
-        if (listenerEngine.roomCode) {
-          listenerEngine.joinRoom(listenerEngine.roomCode, els.listenerAudioPlayer);
-        }
-      });
-
-      els.btnListenerJoinRoom.addEventListener("click", () => {
-        const code = els.listenerRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-        if (code.length === 6) {
-          els.listenerManualJoin.classList.add("hidden");
-          els.listenerRoomLabel.textContent = `Room ${code} • Live Stream`;
-          listenerEngine.joinRoom(code, els.listenerAudioPlayer);
-        }
-      });
-
-      els.btnSwitchListenerMode.addEventListener("click", () => {
-        const code = hostEngine.roomCode || "";
-        window.location.hash = code ? `role=listener&room=${code}` : "role=listener";
-      });
-
-      // Strict Host-First vs. Listener-Only Router
-      function applyRoute() {
-        const route = Utils.parseStartupRoute();
-
-        if (route.role === "listener") {
-          wakeLockManager.release();
-          els.viewHost.classList.add("hidden");
-          els.btnSwitchListenerMode.classList.add("hidden");
-          els.viewListener.classList.remove("hidden");
-          els.headerSubtitle.textContent = "Listener-Only Audio Mode";
-          listenerVisualizer.clearCanvas();
-
-          if (route.room) {
-            els.listenerManualJoin.classList.add("hidden");
-            els.listenerRoomLabel.textContent = `Room ${route.room} • Live Broadcast`;
-            listenerEngine.joinRoom(route.room, els.listenerAudioPlayer);
-          } else {
-            els.listenerManualJoin.classList.remove("hidden");
-            els.listenerRoomLabel.textContent = "Enter the 6-character code from the speaker screen";
-            setGlobalStatus("", "Enter Room Code");
-          }
-        } else {
-          els.viewListener.classList.add("hidden");
-          els.viewHost.classList.remove("hidden");
-          els.btnSwitchListenerMode.classList.remove("hidden");
-          els.headerSubtitle.textContent = "Speaker Host Console";
-          hostVisualizer.clearCanvas();
-          populateMicrophones();
-
-          if (Utils.isEmbeddedFrame()) {
-            els.hostIframeMicNotice.classList.remove("hidden");
-            els.btnMicBridge.classList.remove("hidden");
-          }
-        }
-      }
-
-      window.addEventListener("beforeunload", () => {
-        wakeLockManager.release();
-      });
-
-      window.addEventListener("hashchange", applyRoute);
-      applyRoute();
-    })();
-  </script>
-</body>
-</html>
+          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val
