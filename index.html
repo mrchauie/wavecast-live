@@ -541,6 +541,7 @@
         <!-- Audio Input Device Selector -->
         <div class="field-label-row">
           <label for="mic-select">Microphone Input</label>
+          <span id="mic-count-label"></span>
         </div>
         <div class="row" style="margin-bottom:12px;">
           <select id="mic-select">
@@ -737,7 +738,6 @@
 
           ctx.clearRect(0, 0, w, h);
 
-          // Center reference line
           ctx.strokeStyle = 'rgba(53, 74, 94, 0.55)';
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -745,7 +745,6 @@
           ctx.lineTo(w, h / 2);
           ctx.stroke();
 
-          // Live waveform
           const grad = ctx.createLinearGradient(0, 0, w, 0);
           grad.addColorStop(0, '#0079a7');
           grad.addColorStop(0.5, '#007da4');
@@ -789,14 +788,13 @@
       return { start, stop, drawIdle };
     }
 
-    // Plays a pleasant two-tone test chime through any AudioContext and optional destination node
     async function playTestChime(existingCtx = null, extraDest = null) {
       const ownsCtx = !existingCtx;
       const ctx = existingCtx || new AudioContext();
       if (ctx.state === 'suspended') await ctx.resume();
 
       const now = ctx.currentTime;
-      const notes = [523.25, 659.25]; // C5 -> E5
+      const notes = [523.25, 659.25];
 
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
@@ -878,6 +876,7 @@
       const roomInput = document.getElementById('room-id-input');
       const btnApplyRoom = document.getElementById('btn-apply-room');
       const micSelect = document.getElementById('mic-select');
+      const micCountLabel = document.getElementById('mic-count-label');
       const btnRefreshMics = document.getElementById('btn-refresh-mics');
       const gainSlider = document.getElementById('gain-slider');
       const gainValueLabel = document.getElementById('gain-value-label');
@@ -948,25 +947,70 @@
         }
       );
 
-      async function populateMicrophones() {
-        if (!navigator.mediaDevices?.enumerateDevices) return;
+      async function requestMicPermissionProbe() {
+        if (!navigator.mediaDevices?.getUserMedia) return false;
         try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const inputs = devices.filter(d => d.kind === 'audioinput');
+          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          tempStream.getTracks().forEach(track => track.stop());
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      async function populateMicrophones({ requestPermission = false } = {}) {
+        if (!window.isSecureContext) {
+          micCountLabel.textContent = 'HTTPS required';
+          statusMsg.textContent = 'Microphone selection requires an HTTPS URL.';
+          return;
+        }
+        if (!navigator.mediaDevices?.enumerateDevices) {
+          micCountLabel.textContent = 'Unsupported';
+          return;
+        }
+
+        try {
+          let devices = await navigator.mediaDevices.enumerateDevices();
+          let inputs = devices.filter(d => d.kind === 'audioinput');
+          const hasUnlabelled = inputs.length === 0 || inputs.some(d => !d.label);
+
+          // Unlock device labels via getUserMedia when explicitly requested or when permission is already granted
+          if (hasUnlabelled && !rawMicStream) {
+            let shouldProbe = requestPermission;
+            if (!shouldProbe && navigator.permissions?.query) {
+              try {
+                const perm = await navigator.permissions.query({ name: 'microphone' });
+                if (perm.state === 'granted' || perm.state === 'prompt') {
+                  shouldProbe = true;
+                }
+              } catch {
+                shouldProbe = true;
+              }
+            } else if (!shouldProbe) {
+              shouldProbe = true;
+            }
+
+            if (shouldProbe) {
+              const unlocked = await requestMicPermissionProbe();
+              if (unlocked) {
+                devices = await navigator.mediaDevices.enumerateDevices();
+                inputs = devices.filter(d => d.kind === 'audioinput');
+              }
+            }
+          }
+
           const previous = micSelect.value;
           micSelect.innerHTML = '';
 
-          if (!inputs.length) {
-            const opt = document.createElement('option');
-            opt.value = '';
-            opt.textContent = 'Default System Microphone';
-            micSelect.appendChild(opt);
-            return;
-          }
+          const defaultOpt = document.createElement('option');
+          defaultOpt.value = '';
+          defaultOpt.textContent = 'Default System Microphone';
+          micSelect.appendChild(defaultOpt);
 
-          inputs.forEach((dev, index) => {
+          const validInputs = inputs.filter(d => d.deviceId || d.label);
+          validInputs.forEach((dev, index) => {
             const opt = document.createElement('option');
-            opt.value = dev.deviceId;
+            opt.value = dev.deviceId || '';
             opt.textContent = dev.label || `Microphone ${index + 1}`;
             micSelect.appendChild(opt);
           });
@@ -974,7 +1018,16 @@
           if ([...micSelect.options].some(o => o.value === previous)) {
             micSelect.value = previous;
           }
-        } catch {}
+
+          const labeledCount = validInputs.filter(d => d.label).length;
+          if (labeledCount > 0) {
+            micCountLabel.textContent = `${labeledCount} detected`;
+          } else {
+            micCountLabel.textContent = 'Permission needed for names';
+          }
+        } catch {
+          micCountLabel.textContent = 'Unable to list';
+        }
       }
 
       function setRoomLockState(unlocked) {
@@ -1134,7 +1187,6 @@
               ? 'Played test chime locally and to live listeners.'
               : 'Played local test chime.';
           } else {
-            // Standalone chime + visual pulse when offline
             const ctx = new AudioContext();
             if (ctx.state === 'suspended') await ctx.resume();
             const analyser = ctx.createAnalyser();
@@ -1298,7 +1350,25 @@
         }
       });
 
-      btnRefreshMics.addEventListener('click', populateMicrophones);
+      micSelect.addEventListener('change', async () => {
+        if (isTestingMic && !isLive) {
+          await stopMicTest();
+          await toggleMicTest();
+        }
+      });
+
+      btnRefreshMics.addEventListener('click', async () => {
+        btnRefreshMics.disabled = true;
+        await populateMicrophones({ requestPermission: true });
+        btnRefreshMics.disabled = isLive;
+      });
+
+      if (navigator.mediaDevices?.addEventListener) {
+        navigator.mediaDevices.addEventListener('devicechange', () => {
+          populateMicrophones();
+        });
+      }
+
       btnMicTest.addEventListener('click', toggleMicTest);
       btnSoundTest.addEventListener('click', runSoundTest);
 
