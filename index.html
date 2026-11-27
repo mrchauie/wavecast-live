@@ -20,13 +20,8 @@
       --surface-card: #132438;
       --surface-inset: #0e1d2f;
       --surface-locked: #0a1523;
-      --border-subtle: #354a5e;
-      --text-primary: #ffffff;
       --text-muted: #c4d3e0;
-      --accent-primary: #007da4;
-      --accent-hover: #0079a7;
       --status-live: #dc2626;
-      --status-ok: #16a34a;
       --status-warn: #d97706;
     }
 
@@ -36,7 +31,7 @@
       margin: 0;
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: radial-gradient(circle at top, var(--pantone-288c) 0%, var(--bg-canvas) 62%);
-      color: var(--text-primary);
+      color: var(--reversed-white);
       min-height: 100vh;
       display: flex;
       justify-content: center;
@@ -51,7 +46,6 @@
       gap: 16px;
     }
 
-    /* Colored Brand Banner with Reversed White (#FFFFFF) Logo Container */
     .brand-banner {
       background: linear-gradient(135deg, var(--pantone-288c) 0%, var(--brand-slate) 58%, var(--brand-cerulean) 100%);
       border: 1px solid rgba(255, 255, 255, 0.24);
@@ -127,13 +121,13 @@
 
     .card {
       background: var(--surface-card);
-      border: 1px solid var(--border-subtle);
+      border: 1px solid var(--brand-slate);
       border-radius: 16px;
       padding: 20px;
       box-shadow: 0 8px 20px rgba(0, 15, 38, 0.28);
     }
 
-    h1, h2, h3 {
+    h1, h2 {
       margin: 0 0 8px;
       color: var(--reversed-white);
     }
@@ -228,7 +222,7 @@
       font-size: 1rem;
       font-weight: 700;
       letter-spacing: 0.08em;
-      transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+      transition: background-color 0.15s, border-color 0.15s;
     }
 
     input[type="text"][readonly] {
@@ -354,7 +348,6 @@
       cursor: pointer;
     }
 
-    /* Clean print layout for permanent wall/table QR poster */
     @media print {
       body {
         background: var(--reversed-white);
@@ -389,14 +382,13 @@
 <body>
   <main class="app">
 
-    <!-- Brand Header with Reversed White (#FFFFFF) Logo Container on Pantone 288 C / 314 C -->
     <header class="brand-banner">
       <div class="brand-logo-group">
         <div class="brand-logo-wrap">
           <img
+            id="brand-logo-img"
             src="https://tjcorguploads.s3.amazonaws.com/tjcorg/wp-content/uploads/2026/09/tjc_logo_english_color_72dpi.png"
             alt="TJC Logo"
-            onerror="this.replaceWith(Object.assign(document.createElement('span'), { className: 'brand-logo-fallback', textContent: 'TJCHK' }))"
           />
         </div>
         <div>
@@ -407,7 +399,7 @@
       <span id="header-room-pill" class="room-pill">ROOM: TJCHK</span>
     </header>
 
-    <!-- ==================== BROADCASTER VIEW ==================== -->
+    <!-- BROADCASTER VIEW -->
     <section id="view-broadcaster" class="hidden">
       <div class="card no-print">
         <h1>
@@ -471,7 +463,6 @@
         </div>
       </div>
 
-      <!-- Permanent QR Code Card (also prints cleanly as a poster) -->
       <div class="card qr-panel" style="margin-top:16px;">
         <h2 id="print-title">Scan to Listen Live</h2>
         <p class="sub" style="margin-bottom:4px;">
@@ -486,7 +477,7 @@
       </div>
     </section>
 
-    <!-- ==================== LISTENER VIEW ==================== -->
+    <!-- LISTENER VIEW -->
     <section id="view-listener" class="hidden">
       <div class="card">
         <h1>
@@ -497,19 +488,11 @@
           One-way live audio — Room <strong id="listener-room-label">TJCHK</strong>
         </p>
 
-        <div class="meter-wrap" aria-label="Incoming audio level">
-          <div id="listener-meter" class="meter-bar"></div>
-        </div>
-
         <p id="listener-status-text" class="sub">Waiting for broadcaster station…</p>
 
-        <button id="btn-enable-audio" class="btn-primary" style="margin-bottom:10px;">
-          TAP TO ENABLE LIVE AUDIO
-        </button>
-
         <div class="row">
-          <button id="btn-record" class="btn-ghost" disabled>Record Live Stream</button>
-          <button id="btn-reconnect" class="btn-ghost">Reconnect</button>
+          <button id="btn-enable-audio" class="btn-primary">TAP TO ENABLE LIVE AUDIO</button>
+          <button id="btn-reconnect" class="btn-ghost" style="flex:0 0 auto;width:auto;">Reconnect</button>
         </div>
 
         <audio id="remote-audio" playsinline autoplay></audio>
@@ -519,24 +502,23 @@
   </main>
 
   <script>
-    // =========================================================================
-    // CONFIGURATION — Permanent Room ID hardcoded to TJCHK
-    // =========================================================================
     const CONFIG = {
-      FIXED_ROOM_ID: 'TJCHK',             // Permanent Room ID
-      PEER_PREFIX: 'wavecast-live-room-', // Shared PeerJS namespace prefix
-      PUBLIC_BASE_URL: '',                // Leave '' for GitHub Pages; or set exact HTTPS URL
-      HIGHPASS_HZ: 100,                   // Cuts low-frequency room rumble
-      INPUT_GAIN: 0.45,                   // 45% gain to prevent clipping
-      NOISE_GATE_DB: -46                  // Gate threshold in dBFS
+      FIXED_ROOM_ID: 'TJCHK',
+      PEER_PREFIX: 'wavecast-live-room-',
+      HIGHPASS_HZ: 100,
+      INPUT_GAIN: 0.45,
+      NOISE_GATE_DB: -46
     };
 
-    // =========================================================================
-    // HELPERS & ROUTING
-    // =========================================================================
+    document.getElementById('brand-logo-img').addEventListener('error', (e) => {
+      const fallback = document.createElement('span');
+      fallback.className = 'brand-logo-fallback';
+      fallback.textContent = CONFIG.FIXED_ROOM_ID;
+      e.target.replaceWith(fallback);
+    });
+
     function sanitizeRoomId(raw) {
-      const cleaned = (raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-      return cleaned || CONFIG.FIXED_ROOM_ID;
+      return (raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || CONFIG.FIXED_ROOM_ID;
     }
 
     function parseHash() {
@@ -548,22 +530,17 @@
     }
 
     function buildListenerUrl(roomId) {
-      const base = CONFIG.PUBLIC_BASE_URL
-        ? CONFIG.PUBLIC_BASE_URL.replace(/#.*$/, '')
-        : window.location.href.split('#')[0];
+      const base = window.location.href.split('#')[0];
       return `${base}#role=listener&room=${encodeURIComponent(roomId)}`;
     }
 
-    // =========================================================================
-    // SCREEN WAKE LOCK CONTROLLER (Auto-reacquires on visibilitychange)
-    // =========================================================================
+    // Screen Wake Lock controller
     const wakeLockManager = (() => {
       let sentinel = null;
       let shouldHold = false;
       const badge = document.getElementById('badge-wakelock');
 
       function setBadge(text, cls = '') {
-        if (!badge) return;
         badge.textContent = text;
         badge.className = `badge ${cls}`.trim();
       }
@@ -572,31 +549,25 @@
         shouldHold = true;
         if (!('wakeLock' in navigator)) {
           setBadge('Wake Lock: Unsupported (disable OS sleep)', 'warn');
-          return false;
+          return;
         }
         try {
-          if (sentinel) return true;
+          if (sentinel) return;
           sentinel = await navigator.wakeLock.request('screen');
           setBadge('Wake Lock: Active', 'ok');
           sentinel.addEventListener('release', () => {
             sentinel = null;
-            if (shouldHold) {
-              setBadge('Wake Lock: Paused (re-acquiring…)', 'warn');
-            } else {
-              setBadge('Wake Lock: Off');
-            }
+            setBadge(shouldHold ? 'Wake Lock: Re-acquiring…' : 'Wake Lock: Off', shouldHold ? 'warn' : '');
           });
-          return true;
-        } catch (err) {
+        } catch {
           setBadge('Wake Lock: Blocked (keep OS sleep off)', 'warn');
-          return false;
         }
       }
 
       async function release() {
         shouldHold = false;
         if (sentinel) {
-          try { await sentinel.release(); } catch (_) {}
+          try { await sentinel.release(); } catch {}
           sentinel = null;
         }
         setBadge('Wake Lock: Off');
@@ -611,9 +582,7 @@
       return { request, release };
     })();
 
-    // =========================================================================
-    // BROADCASTER MODE
-    // =========================================================================
+    // Broadcaster Mode
     function initBroadcaster(initialRoomId) {
       document.getElementById('view-broadcaster').classList.remove('hidden');
 
@@ -626,7 +595,6 @@
       const urlText = document.getElementById('listener-url-text');
       const btnCopyLink = document.getElementById('btn-copy-link');
       const btnPrintQr = document.getElementById('btn-print-qr');
-
       const btnGoLive = document.getElementById('btn-go-live');
       const btnEndLive = document.getElementById('btn-end-live');
       const btnMute = document.getElementById('btn-mute');
@@ -686,9 +654,7 @@
 
       function notifyAllListeners(payload) {
         for (const entry of listeners.values()) {
-          if (entry.conn && entry.conn.open) {
-            entry.conn.send(payload);
-          }
+          if (entry.conn && entry.conn.open) entry.conn.send(payload);
         }
       }
 
@@ -701,7 +667,7 @@
           }
         });
 
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        audioCtx = new AudioContext();
         if (audioCtx.state === 'suspended') await audioCtx.resume();
 
         const source = audioCtx.createMediaStreamSource(rawMicStream);
@@ -765,8 +731,7 @@
 
       function startPeerHost() {
         clearTimeout(retryPeerTimer);
-        const hostPeerId = `${CONFIG.PEER_PREFIX}${currentRoomId}`;
-        peer = new Peer(hostPeerId);
+        peer = new Peer(`${CONFIG.PEER_PREFIX}${currentRoomId}`);
 
         peer.on('open', () => {
           liveBadge.textContent = 'LIVE';
@@ -778,11 +743,10 @@
 
         peer.on('connection', (conn) => {
           const listenerId = conn.peer;
-
           const cleanup = () => {
             const existing = listeners.get(listenerId);
             if (existing) {
-              try { existing.call && existing.call.close(); } catch (_) {}
+              try { existing.call?.close(); } catch {}
               listeners.delete(listenerId);
               updateListenerCount();
             }
@@ -794,7 +758,6 @@
             listeners.set(listenerId, { conn, call });
             updateListenerCount();
             conn.send({ type: 'status', muted: isMuted });
-
             call.on('close', cleanup);
             call.on('error', cleanup);
           });
@@ -808,10 +771,8 @@
             statusMsg.textContent = `Reclaiming Room ${currentRoomId}… retrying in 5s`;
             liveBadge.textContent = 'RECLAIMING';
             liveBadge.className = 'badge warn';
-            try { peer.destroy(); } catch (_) {}
-            retryPeerTimer = setTimeout(() => {
-              if (isLive) startPeerHost();
-            }, 5000);
+            try { peer.destroy(); } catch {}
+            retryPeerTimer = setTimeout(() => { if (isLive) startPeerHost(); }, 5000);
           } else {
             statusMsg.textContent = `Network error: ${err.type}`;
           }
@@ -852,17 +813,16 @@
         clearTimeout(retryPeerTimer);
         cancelAnimationFrame(rafId);
 
-        notifyAllListeners({ type: 'ended' });
         for (const entry of listeners.values()) {
-          try { entry.call && entry.call.close(); } catch (_) {}
-          try { entry.conn && entry.conn.close(); } catch (_) {}
+          try { entry.call?.close(); } catch {}
+          try { entry.conn?.close(); } catch {}
         }
         listeners.clear();
         updateListenerCount();
 
-        if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
+        if (peer) { try { peer.destroy(); } catch {} peer = null; }
         if (rawMicStream) { rawMicStream.getTracks().forEach(t => t.stop()); rawMicStream = null; }
-        if (audioCtx) { try { await audioCtx.close(); } catch (_) {} audioCtx = null; }
+        if (audioCtx) { try { await audioCtx.close(); } catch {} audioCtx = null; }
         broadcastStream = null;
         muteGainNode = null;
 
@@ -895,9 +855,7 @@
       }
 
       chkUnlockRoom.addEventListener('change', () => {
-        if (!chkUnlockRoom.checked) {
-          renderPermanentQr(roomInput.value);
-        }
+        if (!chkUnlockRoom.checked) renderPermanentQr(roomInput.value);
         setRoomLockState(chkUnlockRoom.checked);
       });
 
@@ -915,7 +873,7 @@
           await navigator.clipboard.writeText(urlText.textContent);
           btnCopyLink.textContent = 'Copied!';
           setTimeout(() => { btnCopyLink.textContent = 'Copy Link'; }, 1500);
-        } catch (_) {}
+        } catch {}
       });
 
       btnPrintQr.addEventListener('click', () => window.print());
@@ -924,9 +882,7 @@
       renderPermanentQr(currentRoomId);
     }
 
-    // =========================================================================
-    // LISTENER MODE (One-way audio, lock-screen Media Session + auto-reconnect)
-    // =========================================================================
+    // Listener Mode
     function initListener(roomId) {
       document.getElementById('view-listener').classList.remove('hidden');
       document.getElementById('listener-room-label').textContent = roomId;
@@ -936,28 +892,16 @@
       const statusText = document.getElementById('listener-status-text');
       const audioEl = document.getElementById('remote-audio');
       const btnEnable = document.getElementById('btn-enable-audio');
-      const btnRecord = document.getElementById('btn-record');
       const btnReconnect = document.getElementById('btn-reconnect');
-      const meterBar = document.getElementById('listener-meter');
 
       const hostPeerId = `${CONFIG.PEER_PREFIX}${roomId}`;
       let peer = null;
       let dataConn = null;
       let activeCall = null;
       let remoteStream = null;
-      let audioUnlocked = false;
       let reconnectTimer = null;
-      let mediaRecorder = null;
-      let recordedChunks = [];
 
-      function setStatus(label, cls, message) {
-        badge.textContent = label;
-        badge.className = `badge ${cls}`.trim();
-        statusText.textContent = message;
-      }
-
-      function setupMediaSession() {
-        if (!('mediaSession' in navigator)) return;
+      if ('mediaSession' in navigator) {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: `WaveCast Live — Room ${roomId}`,
           artist: 'Live One-Way Broadcast'
@@ -966,16 +910,19 @@
         navigator.mediaSession.setActionHandler('pause', () => audioEl.pause());
       }
 
+      function setStatus(label, cls, message) {
+        badge.textContent = label;
+        badge.className = `badge ${cls}`.trim();
+        statusText.textContent = message;
+      }
+
       async function tryPlayAudio() {
         if (!remoteStream) return;
         try {
           await audioEl.play();
-          audioUnlocked = true;
           btnEnable.textContent = 'LIVE AUDIO PLAYING';
           btnEnable.className = 'btn-ok';
-          btnRecord.disabled = false;
-          setupMediaSession();
-        } catch (_) {
+        } catch {
           btnEnable.textContent = 'TAP TO ENABLE LIVE AUDIO';
           btnEnable.className = 'btn-primary';
         }
@@ -983,7 +930,7 @@
 
       function scheduleReconnect() {
         clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => connectToHost(), 4000);
+        reconnectTimer = setTimeout(connectToHost, 4000);
       }
 
       function connectToHost() {
@@ -992,21 +939,18 @@
           startPeer();
           return;
         }
-        if (dataConn) { try { dataConn.close(); } catch (_) {} }
+        if (dataConn) { try { dataConn.close(); } catch {} }
         setStatus('CONNECTING', 'warn', `Looking for Room ${roomId}…`);
 
         dataConn = peer.connect(hostPeerId, { reliable: true });
 
         dataConn.on('data', (msg) => {
-          if (msg && msg.type === 'status') {
+          if (msg?.type === 'status') {
             if (msg.muted) {
               setStatus('STANDBY', 'warn', 'Broadcaster microphone is muted (speaker handoff).');
             } else {
               setStatus('LIVE', 'ok', 'Receiving live broadcast audio.');
             }
-          } else if (msg && msg.type === 'ended') {
-            setStatus('WAITING', 'warn', 'Broadcast ended. Waiting for station to resume…');
-            scheduleReconnect();
           }
         });
 
@@ -1014,17 +958,17 @@
           setStatus('WAITING', 'warn', 'Disconnected. Retrying automatically…');
           scheduleReconnect();
         });
-        dataConn.on('error', () => scheduleReconnect());
+        dataConn.on('error', scheduleReconnect);
       }
 
       function startPeer() {
-        if (peer) { try { peer.destroy(); } catch (_) {} }
+        if (peer) { try { peer.destroy(); } catch {} }
         peer = new Peer();
 
-        peer.on('open', () => connectToHost());
+        peer.on('open', connectToHost);
 
         peer.on('call', (call) => {
-          if (activeCall) { try { activeCall.close(); } catch (_) {} }
+          if (activeCall) { try { activeCall.close(); } catch {} }
           activeCall = call;
           call.answer();
 
@@ -1032,12 +976,10 @@
             remoteStream = stream;
             audioEl.srcObject = stream;
             setStatus('LIVE', 'ok', 'Connected to live broadcast.');
-            meterBar.style.width = '100%';
             tryPlayAudio();
           });
 
           call.on('close', () => {
-            meterBar.style.width = '0%';
             setStatus('WAITING', 'warn', 'Stream paused. Reconnecting…');
             scheduleReconnect();
           });
@@ -1049,3031 +991,25 @@
         });
       }
 
-      btnEnable.addEventListener('click', () => {
-        audioUnlocked = true;
-        tryPlayAudio();
-      });
-
-      btnReconnect.addEventListener('click', () => startPeer());
-
-      btnRecord.addEventListener('click', () => {
-        if (mediaRecorder && mediaRecorder.state === 'recording') {
-          mediaRecorder.stop();
-          return;
-        }
-        if (!remoteStream || !window.MediaRecorder) return;
-        recordedChunks = [];
-        mediaRecorder = new MediaRecorder(remoteStream);
-        mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recordedChunks.push(e.data); };
-        mediaRecorder.onstop = () => {
-          const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `wavecast-${roomId}-${Date.now()}.webm`;
-          a.click();
-          URL.revokeObjectURL(url);
-          btnRecord.textContent = 'Record Live Stream';
-          btnRecord.className = 'btn-ghost';
-        };
-        mediaRecorder.start();
-        btnRecord.textContent = 'Stop & Save Recording';
-        btnRecord.className = 'btn-live';
-      });
+      btnEnable.addEventListener('click', tryPlayAudio);
+      btnReconnect.addEventListener('click', startPeer);
 
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
-          if (audioUnlocked && remoteStream && audioEl.paused) {
-            audioEl.play().catch(() => {});
-          }
-          if (!dataConn || !dataConn.open) {
-            connectToHost();
-          }
+          if (remoteStream && audioEl.paused) audioEl.play().catch(() => {});
+          if (!dataConn || !dataConn.open) connectToHost();
         }
       });
 
       startPeer();
     }
 
-    // =========================================================================
-    // BOOTSTRAP
-    // =========================================================================
     const route = parseHash();
     if (route.role === 'listener') {
       initListener(route.room);
     } else {
       initBroadcaster(route.room);
     }
-  </script>
-</body>
-</html><!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>WaveCast Live — Instant Browser-to-Phone Audio Broadcast</title>
-  <style>
-    :root {
-      --bg-primary: #090d16;
-      --bg-secondary: #111827;
-      --bg-card: #161f33;
-      --bg-elevated: #1e2942;
-      --border-subtle: rgba(148, 163, 184, 0.16);
-      --border-strong: rgba(148, 163, 184, 0.32);
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
-      --accent-blue: #38bdf8;
-      --accent-indigo: #6366f1;
-      --accent-emerald: #10b981;
-      --accent-amber: #f59e0b;
-      --accent-rose: #f43f5e;
-      --shadow-lg: 0 20px 45px -15px rgba(0, 0, 0, 0.65);
-      --radius-lg: 18px;
-      --radius-md: 12px;
-      --radius-sm: 8px;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
-      background: radial-gradient(circle at top right, #172038 0%, var(--bg-primary) 55%);
-      color: var(--text-primary);
-      min-height: 100vh;
-      line-height: 1.5;
-      overflow-x: hidden;
-    }
-
-    .hidden {
-      display: none !important;
-    }
-
-    /* Top Header */
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 16px 24px;
-      border-bottom: 1px solid var(--border-subtle);
-      background: rgba(9, 13, 22, 0.82);
-      backdrop-filter: blur(12px);
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      flex-wrap: wrap;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .brand-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, var(--accent-blue), var(--accent-indigo));
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 18px;
-      color: #fff;
-      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.35);
-    }
-
-    .brand-title {
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-sub {
-      font-size: 0.78rem;
-      color: var(--text-secondary);
-    }
-
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      background: var(--bg-card);
-      border: 1px solid var(--border-subtle);
-      color: var(--text-secondary);
-    }
-
-    .status-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--text-muted);
-    }
-
-    .status-pill.live {
-      border-color: rgba(16, 185, 129, 0.45);
-      background: rgba(16, 185, 129, 0.12);
-      color: #6ee7b7;
-    }
-
-    .status-pill.live .status-dot {
-      background: var(--accent-emerald);
-      box-shadow: 0 0 10px var(--accent-emerald);
-      animation: pulseDot 1.5s infinite;
-    }
-
-    .status-pill.connecting {
-      border-color: rgba(245, 158, 11, 0.45);
-      background: rgba(245, 158, 11, 0.12);
-      color: #fcd34d;
-    }
-
-    .status-pill.connecting .status-dot {
-      background: var(--accent-amber);
-      animation: pulseDot 1s infinite;
-    }
-
-    @keyframes pulseDot {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.35); opacity: 0.65; }
-    }
-
-    /* Main Container */
-    .container {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 24px 20px 60px;
-    }
-
-    /* Host Console Layout */
-    .host-grid {
-      display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 24px;
-      align-items: start;
-    }
-
-    @media (max-width: 880px) {
-      .host-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-lg);
-      padding: 24px;
-      box-shadow: var(--shadow-lg);
-    }
-
-    .card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 18px;
-      flex-wrap: wrap;
-    }
-
-    .card-title {
-      font-size: 1.05rem;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-    }
-
-    .badge {
-      font-size: 0.72rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      padding: 4px 10px;
-      border-radius: 6px;
-      background: var(--bg-elevated);
-      color: var(--accent-blue);
-      border: 1px solid rgba(56, 189, 248, 0.25);
-    }
-
-    .badge.gate-open {
-      background: rgba(16, 185, 129, 0.14);
-      color: #6ee7b7;
-      border-color: rgba(16, 185, 129, 0.35);
-    }
-
-    .badge.gate-closed {
-      background: rgba(100, 116, 139, 0.18);
-      color: #94a3b8;
-      border-color: rgba(148, 163, 184, 0.25);
-    }
-
-    /* Buttons */
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      font-family: inherit;
-      font-weight: 700;
-      font-size: 0.95rem;
-      padding: 13px 20px;
-      border-radius: var(--radius-md);
-      border: 1px solid transparent;
-      cursor: pointer;
-      transition: transform 0.12s ease, background 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
-    }
-
-    .btn:active:not(:disabled) {
-      transform: scale(0.985);
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-primary {
-      background: linear-gradient(135deg, #10b981, #059669);
-      color: #fff;
-      box-shadow: 0 10px 25px -6px rgba(16, 185, 129, 0.5);
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      box-shadow: 0 14px 30px -6px rgba(16, 185, 129, 0.65);
-    }
-
-    .btn-danger {
-      background: linear-gradient(135deg, #f43f5e, #e11d48);
-      color: #fff;
-      box-shadow: 0 10px 25px -6px rgba(244, 63, 94, 0.45);
-    }
-
-    .btn-record {
-      background: rgba(244, 63, 94, 0.14);
-      color: #fda4af;
-      border-color: rgba(244, 63, 94, 0.45);
-    }
-
-    .btn-record:hover:not(:disabled) {
-      background: rgba(244, 63, 94, 0.24);
-    }
-
-    .btn-record.recording-active {
-      background: linear-gradient(135deg, #e11d48, #be123c);
-      color: #fff;
-      border-color: transparent;
-      box-shadow: 0 8px 22px -4px rgba(244, 63, 94, 0.6);
-    }
-
-    .btn-secondary {
-      background: var(--bg-elevated);
-      color: var(--text-primary);
-      border-color: var(--border-strong);
-    }
-
-    .btn-secondary:hover:not(:disabled) {
-      background: #273554;
-    }
-
-    .btn-sm {
-      padding: 8px 13px;
-      font-size: 0.82rem;
-      border-radius: var(--radius-sm);
-    }
-
-    .btn-block {
-      width: 100%;
-    }
-
-    .rec-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: #f43f5e;
-      display: inline-block;
-    }
-
-    .recording-active .rec-dot {
-      background: #ffffff;
-      animation: pulseDot 1s infinite;
-    }
-
-    /* Controls & Sliders */
-    .control-group {
-      margin-bottom: 18px;
-    }
-
-    .control-label {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 0.85rem;
-      font-weight: 600;
-      color: var(--text-secondary);
-      margin-bottom: 8px;
-    }
-
-    .control-value {
-      color: var(--text-primary);
-      font-variant-numeric: tabular-nums;
-      font-weight: 700;
-    }
-
-    select, input[type="text"], input[type="url"] {
-      width: 100%;
-      background: var(--bg-secondary);
-      color: var(--text-primary);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      padding: 10px 12px;
-      font-family: inherit;
-      font-size: 0.9rem;
-      outline: none;
-      transition: border-color 0.15s ease;
-    }
-
-    select:focus, input[type="text"]:focus, input[type="url"]:focus {
-      border-color: var(--accent-blue);
-    }
-
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--accent-blue);
-      cursor: pointer;
-      height: 6px;
-      background: var(--bg-secondary);
-      border-radius: 999px;
-    }
-
-    /* Visualizer & Meter */
-    .visualizer-box {
-      background: #070b13;
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-md);
-      padding: 14px;
-      margin-bottom: 18px;
-    }
-
-    canvas.scope-canvas {
-      width: 100%;
-      height: 110px;
-      display: block;
-      border-radius: 8px;
-    }
-
-    .meter-track {
-      height: 12px;
-      background: #0f172a;
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid var(--border-subtle);
-      margin-top: 12px;
-      position: relative;
-    }
-
-    .meter-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #10b981 0%, #38bdf8 65%, #f59e0b 85%, #f43f5e 100%);
-      transition: width 0.04s linear;
-    }
-
-    .dsp-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    .dsp-tag {
-      font-size: 0.74rem;
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border-subtle);
-      padding: 4px 9px;
-      border-radius: 6px;
-    }
-
-    .dsp-tag.wake-active {
-      color: #6ee7b7;
-      background: rgba(16, 185, 129, 0.14);
-      border-color: rgba(16, 185, 129, 0.35);
-      font-weight: 600;
-    }
-
-    /* Recording Drawer / Saved File Box */
-    .recording-panel {
-      margin-top: 16px;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-md);
-      padding: 14px;
-      text-align: left;
-    }
-
-    .recording-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 10px;
-      flex-wrap: wrap;
-    }
-
-    .recording-meta {
-      font-size: 0.78rem;
-      color: var(--text-secondary);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .saved-clip-box {
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border-subtle);
-    }
-
-    .saved-clip-box audio {
-      width: 100%;
-      height: 36px;
-      margin: 8px 0;
-      border-radius: 8px;
-    }
-
-    /* QR Stage */
-    .qr-stage {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      background: var(--bg-secondary);
-      border: 1px dashed var(--border-strong);
-      border-radius: var(--radius-md);
-      padding: 24px 18px;
-      min-height: 360px;
-      justify-content: center;
-    }
-
-    .qr-stage.active {
-      border-style: solid;
-      border-color: rgba(56, 189, 248, 0.4);
-      background: linear-gradient(180deg, rgba(56, 189, 248, 0.06) 0%, var(--bg-secondary) 100%);
-    }
-
-    .qr-frame {
-      background: #ffffff;
-      padding: 14px;
-      border-radius: 16px;
-      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin: 12px 0 16px;
-    }
-
-    .qr-frame svg {
-      display: block;
-      width: 248px;
-      height: 248px;
-    }
-
-    .room-code-display {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 1.55rem;
-      font-weight: 800;
-      letter-spacing: 0.18em;
-      color: var(--accent-blue);
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      padding: 6px 16px;
-      border-radius: 10px;
-      margin: 6px 0 10px;
-    }
-
-    .share-url-box {
-      width: 100%;
-      background: #090d16;
-      border: 1px solid var(--border-subtle);
-      border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 0.78rem;
-      color: var(--text-secondary);
-      word-break: break-all;
-      margin-bottom: 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-
-    .stats-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      margin-top: 16px;
-    }
-
-    .stat-box {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-md);
-      padding: 12px 14px;
-    }
-
-    .stat-label {
-      font-size: 0.75rem;
-      color: var(--text-secondary);
-      margin-bottom: 2px;
-    }
-
-    .stat-val {
-      font-size: 1.25rem;
-      font-weight: 800;
-      font-variant-numeric: tabular-nums;
-    }
-
-    /* Alert / Notice Banner */
-    .notice-banner {
-      background: rgba(245, 158, 11, 0.12);
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      color: #fde68a;
-      border-radius: var(--radius-md);
-      padding: 12px 14px;
-      font-size: 0.84rem;
-      margin-bottom: 16px;
-      text-align: left;
-    }
-
-    .error-banner {
-      background: rgba(244, 63, 94, 0.12);
-      border: 1px solid rgba(244, 63, 94, 0.35);
-      color: #fecdd3;
-      border-radius: var(--radius-md);
-      padding: 12px 14px;
-      font-size: 0.84rem;
-      margin-top: 12px;
-      text-align: left;
-      word-break: break-word;
-    }
-
-    /* Listener-Only View */
-    .listener-shell {
-      max-width: 500px;
-      margin: 24px auto 60px;
-      padding: 0 16px;
-    }
-
-    .listener-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-subtle);
-      border-radius: 22px;
-      padding: 28px 22px;
-      box-shadow: var(--shadow-lg);
-      text-align: center;
-    }
-
-    .enable-audio-btn {
-      width: 100%;
-      padding: 18px 20px;
-      font-size: 1.05rem;
-      font-weight: 800;
-      border-radius: 14px;
-      background: linear-gradient(135deg, #38bdf8, #6366f1);
-      color: #fff;
-      border: none;
-      cursor: pointer;
-      box-shadow: 0 12px 30px rgba(99, 102, 241, 0.45);
-      margin: 16px 0;
-      animation: subtleGlow 2s infinite;
-    }
-
-    @keyframes subtleGlow {
-      0%, 100% { box-shadow: 0 12px 28px rgba(99, 102, 241, 0.45); }
-      50% { box-shadow: 0 14px 36px rgba(56, 189, 248, 0.7); }
-    }
-
-    .listener-controls {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-top: 16px;
-      background: var(--bg-secondary);
-      padding: 12px 14px;
-      border-radius: 12px;
-      border: 1px solid var(--border-subtle);
-    }
-
-    .action-row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-  </style>
-</head>
-<body>
-
-  <!-- Top Navigation Bar -->
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-icon">W</div>
-      <div>
-        <div class="brand-title">WaveCast Live</div>
-        <div class="brand-sub" id="header-subtitle">Speaker Host Console</div>
-      </div>
-    </div>
-    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-      <button type="button" id="btn-switch-listener-mode" class="btn btn-secondary btn-sm">
-        Audience / Listener Mode
-      </button>
-      <div class="status-pill" id="global-status-pill">
-        <span class="status-dot"></span>
-        <span id="global-status-text">Standby</span>
-      </div>
-    </div>
-  </header>
-
-  <!-- =========================================================
-       VIEW 1: SPEAKER HOST CONSOLE (#view-host)
-       ========================================================= -->
-  <main id="view-host" class="container">
-    <div class="host-grid">
-
-      <!-- Left Column: Audio Capture, DSP & Visualizer -->
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">1. Microphone &amp; Broadcast Audio</h2>
-          <span class="badge gate-closed" id="host-gate-badge">GATED (-46 dB)</span>
-        </div>
-
-        <div id="host-insecure-notice" class="notice-banner hidden">
-          This page is opened over an insecure URL (<code>http://</code> or <code>file://</code>). Browsers require <strong>HTTPS</strong> to access your microphone. Open your published <code>https://</code> link to broadcast.
-        </div>
-
-        <div id="host-iframe-mic-notice" class="notice-banner hidden">
-          Running inside an embedded frame. If your browser blocks direct microphone access, click <strong>Open Top-Level Mic Permission Bridge</strong> below.
-        </div>
-
-        <div class="control-group">
-          <label class="control-label" for="mic-device-select">
-            <span>Audio Input Device</span>
-            <button type="button" id="btn-refresh-mics" class="btn btn-secondary btn-sm">Refresh Mics</button>
-          </label>
-          <select id="mic-device-select">
-            <option value="">Default System Microphone</option>
-          </select>
-        </div>
-
-        <!-- 60fps Visualizer + Input Level Meter -->
-        <div class="visualizer-box">
-          <canvas id="host-visualizer-canvas" class="scope-canvas" width="600" height="110"></canvas>
-          <div class="meter-track" title="Live Processed Input Level">
-            <div id="host-level-fill" class="meter-fill"></div>
-          </div>
-          <div class="dsp-tags">
-            <span class="dsp-tag" id="host-mic-state-tag">Mic: Idle</span>
-            <span class="dsp-tag" id="host-wakelock-tag">Screen Lock: Off</span>
-            <span class="dsp-tag">AGC: OFF</span>
-            <span class="dsp-tag">HPF: 100 Hz</span>
-            <span class="dsp-tag">Gate: -46 dB</span>
-            <span class="dsp-tag" id="host-db-readout">Level: -∞ dB</span>
-          </div>
-        </div>
-
-        <!-- Sensitivity Slider (Locked 45% Default) -->
-        <div class="control-group">
-          <label class="control-label" for="mic-sensitivity-slider">
-            <span>Microphone Sensitivity (Gain)</span>
-            <span class="control-value" id="mic-sensitivity-val">45%</span>
-          </label>
-          <input type="range" id="mic-sensitivity-slider" min="0" max="150" value="45" />
-        </div>
-
-        <!-- Primary Broadcast Action Buttons -->
-        <div style="display:grid; grid-template-columns: 1fr; gap:10px; margin-top:20px;">
-          <button type="button" id="btn-go-live" class="btn btn-primary btn-block" style="font-size:1.05rem; padding:16px;">
-            GO LIVE NOW
-          </button>
-          <button type="button" id="btn-stop-live" class="btn btn-danger btn-block hidden" style="font-size:1.05rem; padding:16px;">
-            END LIVE BROADCAST
-          </button>
-          <button type="button" id="btn-mic-bridge" class="btn btn-secondary btn-block hidden">
-            Open Top-Level Mic Permission Bridge
-          </button>
-        </div>
-
-        <!-- Host Session Recording Controls -->
-        <div class="recording-panel">
-          <div class="recording-header">
-            <span style="font-size:0.86rem; font-weight:700;">Session Audio Recording</span>
-            <span class="recording-meta" id="host-rec-status">Ready (Go Live to record)</span>
-          </div>
-          <button type="button" id="btn-host-record" class="btn btn-record btn-block btn-sm" disabled>
-            <span class="rec-dot"></span>
-            <span id="btn-host-record-label">Record Broadcast Audio</span>
-          </button>
-          <div id="host-saved-clip-box" class="saved-clip-box hidden">
-            <div class="recording-meta" id="host-saved-clip-meta">Saved session ready</div>
-            <audio id="host-saved-audio-preview" controls preload="metadata"></audio>
-            <a id="btn-host-download-clip" class="btn btn-primary btn-block btn-sm" download="wavecast-host-recording.webm">
-              Download Audio File
-            </a>
-          </div>
-        </div>
-
-        <div id="host-error-box" class="error-banner hidden"></div>
-
-        <div class="stats-row">
-          <div class="stat-box">
-            <div class="stat-label">Connected Listeners</div>
-            <div class="stat-val" id="host-listener-count">0</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">Broadcast Timer</div>
-            <div class="stat-val" id="host-timer">00:00</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Right Column: Automatic Audience QR Stage -->
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">2. Audience Scan &amp; Listen QR</h2>
-          <span class="badge" id="qr-status-badge">Ready</span>
-        </div>
-
-        <div id="host-qr-stage" class="qr-stage">
-          <!-- Idle State -->
-          <div id="qr-idle-state">
-            <div style="font-size:2.4rem; margin-bottom:10px;">📱</div>
-            <h3 style="font-size:1.05rem; margin-bottom:6px;">Audience QR Code Ready</h3>
-            <p style="font-size:0.86rem; color:var(--text-secondary); max-width:300px; margin:0 auto;">
-              Click <strong>GO LIVE NOW</strong> to start your broadcast and automatically generate the iPhone &amp; Android listener QR code.
-            </p>
-          </div>
-
-          <!-- Embedded Sandbox URL Prompt -->
-          <div id="qr-url-required-state" class="hidden" style="width:100%;">
-            <div class="room-code-display" id="sandbox-room-code-badge">------</div>
-            <h3 style="font-size:1rem; margin-bottom:6px;">Enter Your Published Page URL</h3>
-            <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">
-              This page is inside a sandboxed frame. Paste your public URL once to generate the QR code:
-            </p>
-            <input type="url" id="sandbox-public-url-input" placeholder="https://your-site.github.io/wavecast-live/" />
-            <div id="sandbox-url-warning" class="error-banner hidden"></div>
-          </div>
-
-          <!-- Live Active QR State -->
-          <div id="qr-live-state" class="hidden" style="width:100%;">
-            <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-secondary); font-weight:700;">
-              Room Code
-            </div>
-            <div class="room-code-display" id="live-room-code-text">------</div>
-
-            <div class="qr-frame" id="qr-svg-container" aria-label="Audience Listener QR Code"></div>
-
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:10px;">
-              Point any iPhone or Android camera at the QR code to listen live.
-            </p>
-
-            <div class="share-url-box" id="live-share-url-text"></div>
-
-            <div class="action-row">
-              <button type="button" id="btn-copy-listener-link" class="btn btn-secondary btn-sm">
-                Copy Listener Link
-              </button>
-              <button type="button" id="btn-open-listener-preview" class="btn btn-secondary btn-sm">
-                Open Listener Tab
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-    </div>
-  </main>
-
-  <!-- =========================================================
-       VIEW 2: STRICT LISTENER-ONLY QR MODE (#view-listener)
-       Zero hosting controls present in this view.
-       ========================================================= -->
-  <main id="view-listener" class="listener-shell hidden">
-    <section class="listener-card">
-      <div class="badge" style="margin-bottom:10px;">Live Audience Receiver</div>
-      <h1 style="font-size:1.45rem; font-weight:800; margin-bottom:4px;">WaveCast Listener</h1>
-      <p style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:16px;" id="listener-room-label">
-        Connecting to broadcast room...
-      </p>
-
-      <!-- Manual Room Entry -->
-      <div id="listener-manual-join" class="hidden" style="margin-bottom:16px; text-align:left;">
-        <label class="control-label" for="listener-room-input">Enter 6-Character Room Code</label>
-        <div style="display:flex; gap:8px;">
-          <input type="text" id="listener-room-input" maxlength="6" placeholder="e.g. ABC123" style="text-transform:uppercase; font-weight:700; letter-spacing:0.15em;" />
-          <button type="button" id="btn-listener-join-room" class="btn btn-primary">Join</button>
-        </div>
-      </div>
-
-      <!-- Mobile Autoplay Unlock CTA -->
-      <button type="button" id="btn-enable-listener-audio" class="enable-audio-btn">
-        TAP TO ENABLE LIVE AUDIO
-      </button>
-
-      <!-- Live Receiver Visualizer -->
-      <div class="visualizer-box" style="margin-bottom:14px;">
-        <canvas id="listener-visualizer-canvas" class="scope-canvas" width="440" height="90"></canvas>
-        <div class="meter-track">
-          <div id="listener-level-fill" class="meter-fill"></div>
-        </div>
-      </div>
-
-      <!-- Volume & Mute Controls -->
-      <div class="listener-controls">
-        <button type="button" id="btn-listener-mute" class="btn btn-secondary btn-sm">Mute</button>
-        <input type="range" id="listener-volume-slider" min="0" max="100" value="100" aria-label="Listener Volume" />
-        <span class="control-value" id="listener-volume-val" style="min-width:42px; text-align:right;">100%</span>
-      </div>
-
-      <div style="margin-top:14px; display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
-        <button type="button" id="btn-test-phone-speaker" class="btn btn-secondary btn-sm">
-          Test Speaker Chime
-        </button>
-        <button type="button" id="btn-listener-reconnect" class="btn btn-secondary btn-sm">
-          Reconnect Stream
-        </button>
-      </div>
-
-      <!-- Listener Phone Recording Controls -->
-      <div class="recording-panel">
-        <div class="recording-header">
-          <span style="font-size:0.84rem; font-weight:700;">Save Audio to Phone</span>
-          <span class="recording-meta" id="listener-rec-status">Waiting for audio stream</span>
-        </div>
-        <button type="button" id="btn-listener-record" class="btn btn-record btn-block btn-sm" disabled>
-          <span class="rec-dot"></span>
-          <span id="btn-listener-record-label">Record Live Stream</span>
-        </button>
-        <div id="listener-saved-clip-box" class="saved-clip-box hidden">
-          <div class="recording-meta" id="listener-saved-clip-meta">Saved clip ready</div>
-          <audio id="listener-saved-audio-preview" controls preload="metadata"></audio>
-          <a id="btn-listener-download-clip" class="btn btn-primary btn-block btn-sm" download="wavecast-listener-recording.webm">
-            Download Audio File
-          </a>
-        </div>
-      </div>
-
-      <div id="listener-status-detail" style="margin-top:14px; font-size:0.8rem; color:var(--text-secondary);">
-        Waiting for stream...
-      </div>
-
-      <!-- Hidden HTML5 Audio Sink for Mobile WebRTC Playback -->
-      <audio id="listener-audio-player" playsinline autoplay></audio>
-    </section>
-  </main>
-
-  <!-- Hidden Muted Sink to Keep Chromium MediaStream Pull Active -->
-  <audio id="host-raw-sink" muted playsinline style="display:none;"></audio>
-
-  <script>
-    (function () {
-      "use strict";
-
-      function showGlobalFatalError(msg) {
-        const box = document.getElementById("host-error-box");
-        if (box) {
-          box.textContent = msg;
-          box.classList.remove("hidden");
-        }
-      }
-
-      window.addEventListener("error", (e) => {
-        showGlobalFatalError(`Startup error: ${e.message || "Script error"}`);
-      });
-
-      window.addEventListener("unhandledrejection", (e) => {
-        const reason = e.reason && e.reason.message ? e.reason.message : String(e.reason || "Unexpected error");
-        showGlobalFatalError(`Broadcast error: ${reason}`);
-      });
-
-      /* =========================================================================
-       * 1. SAFE STORAGE & URL / ROUTING UTILITIES
-       * ========================================================================= */
-      const SafeStorage = (() => {
-        const memoryMap = new Map();
-        return {
-          get(key) {
-            try {
-              const v = window.localStorage.getItem(key);
-              if (v !== null) return v;
-            } catch (_) {}
-            return memoryMap.has(key) ? memoryMap.get(key) : null;
-          },
-          set(key, value) {
-            memoryMap.set(key, String(value));
-            try {
-              window.localStorage.setItem(key, String(value));
-            } catch (_) {}
-          }
-        };
-      })();
-
-      const Utils = {
-        generateRoomCode() {
-          const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-          let code = "";
-          const arr = new Uint8Array(6);
-          if (window.crypto && window.crypto.getRandomValues) {
-            window.crypto.getRandomValues(arr);
-            for (let i = 0; i < 6; i++) code += chars[arr[i] % chars.length];
-          } else {
-            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-          }
-          return code;
-        },
-
-        isEmbeddedFrame() {
-          try {
-            return window.top !== window.self;
-          } catch (_) {
-            return true;
-          }
-        },
-
-        isInsecureContext() {
-          if (window.isSecureContext === false) return true;
-          const proto = (window.location.protocol || "").toLowerCase();
-          const host = (window.location.hostname || "").toLowerCase();
-          if (proto === "file:") return true;
-          if (proto === "http:" && host !== "localhost" && host !== "127.0.0.1") return true;
-          return false;
-        },
-
-        isBlockedSandboxUrl(rawUrl) {
-          if (!rawUrl || typeof rawUrl !== "string") return true;
-          const lower = rawUrl.trim().toLowerCase();
-          if (
-            lower.startsWith("about:") ||
-            lower.startsWith("blob:") ||
-            lower.startsWith("data:") ||
-            lower.startsWith("javascript:")
-          ) {
-            return true;
-          }
-          const blockedHosts = [
-            "googleusercontent.com",
-            "usercontent.goog",
-            "gstatic.com",
-            "gmodules.com"
-          ];
-          try {
-            const parsed = new URL(rawUrl.trim());
-            const host = parsed.hostname.toLowerCase();
-            return blockedHosts.some((d) => host === d || host.endsWith("." + d));
-          } catch (_) {
-            return true;
-          }
-        },
-
-        isIncompleteGoogleSitesUrl(rawUrl) {
-          try {
-            const parsed = new URL(rawUrl.trim());
-            const host = parsed.hostname.toLowerCase();
-            const path = parsed.pathname.toLowerCase();
-            if (host === "sites.google.com") {
-              if (path === "" || path === "/" || path === "/view" || path === "/view/") return true;
-              if (path.endsWith("/edit")) return true;
-            }
-            return false;
-          } catch (_) {
-            return true;
-          }
-        },
-
-        isValidPublicBaseUrl(rawUrl) {
-          if (!rawUrl || typeof rawUrl !== "string") return false;
-          const trimmed = rawUrl.trim();
-          if (this.isBlockedSandboxUrl(trimmed)) return false;
-          if (this.isIncompleteGoogleSitesUrl(trimmed)) return false;
-          try {
-            const parsed = new URL(trimmed);
-            return parsed.protocol === "http:" || parsed.protocol === "https:";
-          } catch (_) {
-            return false;
-          }
-        },
-
-        stripHash(rawUrl) {
-          return rawUrl.trim().split("#")[0];
-        },
-
-        resolveShareBaseUrl() {
-          if (!this.isEmbeddedFrame()) {
-            const currentHref = window.location.href;
-            if (this.isValidPublicBaseUrl(currentHref)) {
-              return this.stripHash(currentHref);
-            }
-          }
-
-          try {
-            const params = new URLSearchParams(window.location.search);
-            for (const key of ["site", "url", "parentUrl", "canonical"]) {
-              const candidate = params.get(key);
-              if (candidate && this.isValidPublicBaseUrl(candidate)) {
-                return this.stripHash(candidate);
-              }
-            }
-          } catch (_) {}
-
-          try {
-            if (window.top && window.top.location && window.top.location.href) {
-              if (this.isValidPublicBaseUrl(window.top.location.href)) {
-                return this.stripHash(window.top.location.href);
-              }
-            }
-          } catch (_) {}
-
-          try {
-            if (window.parent && window.parent.location && window.parent.location.href) {
-              if (this.isValidPublicBaseUrl(window.parent.location.href)) {
-                return this.stripHash(window.parent.location.href);
-              }
-            }
-          } catch (_) {}
-
-          if (document.referrer && this.isValidPublicBaseUrl(document.referrer)) {
-            return this.stripHash(document.referrer);
-          }
-
-          const saved = SafeStorage.get("wavecast_actual_base_url");
-          if (saved && this.isValidPublicBaseUrl(saved)) {
-            return this.stripHash(saved);
-          }
-
-          if (this.isValidPublicBaseUrl(window.location.href)) {
-            return this.stripHash(window.location.href);
-          }
-
-          return null;
-        },
-
-        buildListenerUrl(roomCode) {
-          const base = this.resolveShareBaseUrl();
-          if (!base) return null;
-          return `${base}#role=listener&room=${encodeURIComponent(roomCode)}`;
-        },
-
-        parseStartupRoute() {
-          const hashStr = (window.location.hash || "").replace(/^#/, "");
-          const searchStr = (window.location.search || "").replace(/^\?/, "");
-          const hashParams = new URLSearchParams(hashStr);
-          const searchParams = new URLSearchParams(searchStr);
-
-          const role = (hashParams.get("role") || searchParams.get("role") || "").toLowerCase();
-          const roomRaw = (hashParams.get("room") || searchParams.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-
-          if (role === "listener") {
-            return {
-              role: "listener",
-              room: roomRaw.length === 6 ? roomRaw : ""
-            };
-          }
-          return {
-            role: "host",
-            room: roomRaw.length === 6 ? roomRaw : ""
-          };
-        },
-
-        formatDuration(totalSeconds) {
-          const mins = Math.floor(totalSeconds / 60);
-          const secs = totalSeconds % 60;
-          return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-        },
-
-        formatTimestampForFilename() {
-          const d = new Date();
-          const pad = (n) => String(n).padStart(2, "0");
-          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
-        },
-
-        formatBytes(bytes) {
-          if (!bytes || bytes < 1024) return `${bytes || 0} B`;
-          if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-          return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-        },
-
-        withTimeout(promise, ms, timeoutMessage) {
-          let timer;
-          const timeoutPromise = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(timeoutMessage)), ms);
-          });
-          return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
-        }
-      };
-
-      /* =========================================================================
-       * 2. CROSS-BROWSER BROADCAST AUDIO RECORDER (Host & Listener)
-       * ========================================================================= */
-      class BroadcastAudioRecorder {
-        constructor(rolePrefix, callbacks) {
-          this.rolePrefix = rolePrefix;
-          this.cb = callbacks;
-          this.recorder = null;
-          this.chunks = [];
-          this.isRecording = false;
-          this.startTime = 0;
-          this.timerId = null;
-          this.totalBytes = 0;
-          this.activeObjectUrl = null;
-          this.roomCode = "ROOM";
-        }
-
-        static isSupported() {
-          return typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
-        }
-
-        static getBestMimeConfig() {
-          if (!BroadcastAudioRecorder.isSupported() || typeof MediaRecorder.isTypeSupported !== "function") {
-            return { mimeType: "", ext: "webm" };
-          }
-          const candidates = [
-            { mimeType: "audio/webm;codecs=opus", ext: "webm" },
-            { mimeType: "audio/webm", ext: "webm" },
-            { mimeType: "audio/mp4;codecs=mp4a.40.2", ext: "m4a" },
-            { mimeType: "audio/mp4", ext: "m4a" },
-            { mimeType: "audio/ogg;codecs=opus", ext: "ogg" }
-          ];
-          for (const item of candidates) {
-            if (MediaRecorder.isTypeSupported(item.mimeType)) {
-              return item;
-            }
-          }
-          return { mimeType: "", ext: "webm" };
-        }
-
-        start(mediaStream, roomCode = "ROOM") {
-          if (this.isRecording) return false;
-          if (!BroadcastAudioRecorder.isSupported()) {
-            if (this.cb.onError) this.cb.onError("Audio recording is not supported in this browser.");
-            return false;
-          }
-          if (!mediaStream || mediaStream.getAudioTracks().length === 0) {
-            if (this.cb.onError) this.cb.onError("No active audio stream available to record yet.");
-            return false;
-          }
-
-          this.roomCode = roomCode || "ROOM";
-          this.chunks = [];
-          this.totalBytes = 0;
-          const config = BroadcastAudioRecorder.getBestMimeConfig();
-
-          try {
-            this.recorder = config.mimeType
-              ? new MediaRecorder(mediaStream, { mimeType: config.mimeType })
-              : new MediaRecorder(mediaStream);
-          } catch (_) {
-            this.recorder = new MediaRecorder(mediaStream);
-          }
-
-          this.recorder.ondataavailable = (event) => {
-            if (event.data && event.data.size > 0) {
-              this.chunks.push(event.data);
-              this.totalBytes += event.data.size;
-            }
-          };
-
-          this.recorder.onstop = () => {
-            this.isRecording = false;
-            if (this.timerId) {
-              clearInterval(this.timerId);
-              this.timerId = null;
-            }
-
-            const actualMime = (this.recorder && this.recorder.mimeType) || config.mimeType || "audio/webm";
-            const ext = actualMime.includes("mp4") ? "m4a" : actualMime.includes("ogg") ? "ogg" : "webm";
-            const blob = new Blob(this.chunks, { type: actualMime });
-
-            if (this.activeObjectUrl) {
-              try { URL.revokeObjectURL(this.activeObjectUrl); } catch (_) {}
-            }
-            this.activeObjectUrl = URL.createObjectURL(blob);
-
-            const filename = `wavecast-${this.rolePrefix}-${this.roomCode}-${Utils.formatTimestampForFilename()}.${ext}`;
-            const durationSec = Math.max(1, Math.floor((Date.now() - this.startTime) / 1000));
-
-            try {
-              const a = document.createElement("a");
-              a.href = this.activeObjectUrl;
-              a.download = filename;
-              a.style.display = "none";
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-            } catch (_) {}
-
-            if (this.cb.onRecordingSaved) {
-              this.cb.onRecordingSaved({
-                url: this.activeObjectUrl,
-                filename,
-                sizeLabel: Utils.formatBytes(blob.size),
-                durationLabel: Utils.formatDuration(durationSec)
-              });
-            }
-          };
-
-          this.recorder.start(1000);
-          this.isRecording = true;
-          this.startTime = Date.now();
-
-          if (this.cb.onRecordingStarted) {
-            this.cb.onRecordingStarted();
-          }
-
-          this.timerId = setInterval(() => {
-            const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
-            if (this.cb.onRecordingTick) {
-              this.cb.onRecordingTick(Utils.formatDuration(elapsed), Utils.formatBytes(this.totalBytes));
-            }
-          }, 500);
-
-          return true;
-        }
-
-        stop() {
-          if (!this.isRecording || !this.recorder) return;
-          try {
-            if (this.recorder.state !== "inactive") {
-              this.recorder.stop();
-            }
-          } catch (_) {
-            this.isRecording = false;
-          }
-        }
-      }
-
-      /* =========================================================================
-       * 3. SCREEN WAKE LOCK MANAGER (Prevents Host Auto-Lock While Live)
-       * ========================================================================= */
-      class ScreenWakeLockManager {
-        constructor(onStatusChange) {
-          this.onStatusChange = onStatusChange;
-          this.sentinel = null;
-          this.shouldHold = false;
-
-          document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "visible" && this.shouldHold && !this.sentinel) {
-              this.requestSentinel();
-            }
-          });
-        }
-
-        isSupported() {
-          return (
-            typeof navigator !== "undefined" &&
-            "wakeLock" in navigator &&
-            navigator.wakeLock &&
-            typeof navigator.wakeLock.request === "function"
-          );
-        }
-
-        async acquire() {
-          this.shouldHold = true;
-          await this.requestSentinel();
-        }
-
-        async requestSentinel() {
-          if (!this.isSupported()) {
-            if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Unsupported");
-            return;
-          }
-          if (this.sentinel) return;
-          try {
-            this.sentinel = await navigator.wakeLock.request("screen");
-            if (this.onStatusChange) this.onStatusChange(true, "Screen Lock: Active");
-            this.sentinel.addEventListener("release", () => {
-              this.sentinel = null;
-              if (this.onStatusChange) {
-                this.onStatusChange(false, this.shouldHold ? "Screen Lock: Paused" : "Screen Lock: Off");
-              }
-            });
-          } catch (_) {
-            this.sentinel = null;
-            if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Blocked");
-          }
-        }
-
-        async release() {
-          this.shouldHold = false;
-          if (this.sentinel) {
-            try {
-              await this.sentinel.release();
-            } catch (_) {}
-            this.sentinel = null;
-          }
-          if (this.onStatusChange) this.onStatusChange(false, "Screen Lock: Off");
-        }
-      }
-
-      /* =========================================================================
-       * 4. PURE ISO/IEC 18004 SVG QR ENCODER (Versions 1-14, EC Level M, iPhone-Safe)
-       * ========================================================================= */
-      const PureSvgQrEncoder = (() => {
-        const BYTE_CAPACITIES_M = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362];
-
-        const RS_BLOCKS_M = {
-          1:  [1, 26, 16],
-          2:  [1, 44, 28],
-          3:  [1, 70, 44],
-          4:  [2, 50, 32],
-          5:  [2, 67, 43],
-          6:  [4, 43, 27],
-          7:  [4, 49, 31],
-          8:  [2, 60, 38, 2, 61, 39],
-          9:  [3, 58, 36, 2, 59, 37],
-          10: [4, 69, 43, 1, 70, 44],
-          11: [1, 80, 50, 4, 81, 51],
-          12: [6, 58, 36, 2, 59, 37],
-          13: [8, 59, 37, 1, 60, 38],
-          14: [4, 64, 40, 5, 65, 41]
-        };
-
-        const ALIGNMENT_PATTERNS = {
-          1: [],
-          2: [6, 18],
-          3: [6, 22],
-          4: [6, 26],
-          5: [6, 30],
-          6: [6, 34],
-          7: [6, 22, 38],
-          8: [6, 24, 42],
-          9: [6, 26, 46],
-          10: [6, 28, 50],
-          11: [6, 30, 54],
-          12: [6, 32, 58],
-          13: [6, 34, 62],
-          14: [6, 26, 46, 66]
-        };
-
-        const FORMAT_INFO_M = [
-          0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0
-        ];
-
-        const VERSION_INFO = {
-          7:  0x07C94,
-          8:  0x085BC,
-          9:  0x09A99,
-          10: 0x0A4D3,
-          11: 0x0BBF6,
-          12: 0x0C762,
-          13: 0x0D847,
-          14: 0x0E60D
-        };
-
-        const EXP = new Uint8Array(512);
-        const LOG = new Uint8Array(256);
-        (() => {
-          let x = 1;
-          for (let i = 0; i < 255; i++) {
-            EXP[i] = x;
-            LOG[x] = i;
-            x <<= 1;
-            if (x & 0x100) x ^= 0x11D;
-          }
-          for (let i = 255; i < 512; i++) {
-            EXP[i] = EXP[i - 255];
-          }
-        })();
-
-        function gfMul(a, b) {
-          if (a === 0 || b === 0) return 0;
-          return EXP[LOG[a] + LOG[b]];
-        }
-
-        function getGeneratorPoly(ecLen) {
-          let poly = [1];
-          for (let i = 0; i < ecLen; i++) {
-            const next = new Array(poly.length + 1).fill(0);
-            const factor = EXP[i];
-            for (let j = 0; j < poly.length; j++) {
-              next[j] ^= poly[j];
-              next[j + 1] ^= gfMul(poly[j], factor);
-            }
-            poly = next;
-          }
-          return poly;
-        }
-
-        function computeRsEc(data, ecLen) {
-          const gen = getGeneratorPoly(ecLen);
-          const rem = new Uint8Array(data.length + ecLen);
-          rem.set(data);
-          for (let i = 0; i < data.length; i++) {
-            const coef = rem[i];
-            if (coef !== 0) {
-              for (let j = 0; j < gen.length; j++) {
-                rem[i + j] ^= gfMul(gen[j], coef);
-              }
-            }
-          }
-          return rem.slice(data.length);
-        }
-
-        function encodeDataCodewords(text) {
-          const utf8 = new TextEncoder().encode(text);
-          let version = 1;
-          while (version <= 14 && BYTE_CAPACITIES_M[version] < utf8.length) {
-            version++;
-          }
-          if (version > 14) {
-            throw new Error("URL exceeds maximum QR Version 14 capacity.");
-          }
-
-          const spec = RS_BLOCKS_M[version];
-          let totalDataCodewords = spec[0] * spec[2];
-          if (spec.length === 6) totalDataCodewords += spec[3] * spec[5];
-
-          const bits = [];
-          const pushBits = (val, len) => {
-            for (let i = len - 1; i >= 0; i--) {
-              bits.push((val >>> i) & 1);
-            }
-          };
-
-          pushBits(0b0100, 4);
-          pushBits(utf8.length, version >= 10 ? 16 : 8);
-          for (let i = 0; i < utf8.length; i++) {
-            pushBits(utf8[i], 8);
-          }
-
-          const maxBits = totalDataCodewords * 8;
-          const terminatorLen = Math.min(4, maxBits - bits.length);
-          pushBits(0, terminatorLen);
-
-          while (bits.length % 8 !== 0) bits.push(0);
-
-          const codewords = [];
-          for (let i = 0; i < bits.length; i += 8) {
-            let byte = 0;
-            for (let b = 0; b < 8; b++) byte = (byte << 1) | bits[i + b];
-            codewords.push(byte);
-          }
-
-          const padBytes = [0xEC, 0x11];
-          let padIdx = 0;
-          while (codewords.length < totalDataCodewords) {
-            codewords.push(padBytes[padIdx % 2]);
-            padIdx++;
-          }
-
-          const blocks = [];
-          let offset = 0;
-          const groups = spec.length === 6
-            ? [[spec[0], spec[1], spec[2]], [spec[3], spec[4], spec[5]]]
-            : [[spec[0], spec[1], spec[2]]];
-
-          for (const [count, totalCw, dataCw] of groups) {
-            const ecLen = totalCw - dataCw;
-            for (let b = 0; b < count; b++) {
-              const slice = codewords.slice(offset, offset + dataCw);
-              offset += dataCw;
-              const ec = computeRsEc(slice, ecLen);
-              blocks.push({ data: slice, ec });
-            }
-          }
-
-          const finalStream = [];
-          const maxDataLen = Math.max(...blocks.map((b) => b.data.length));
-          for (let i = 0; i < maxDataLen; i++) {
-            for (const b of blocks) {
-              if (i < b.data.length) finalStream.push(b.data[i]);
-            }
-          }
-          const maxEcLen = Math.max(...blocks.map((b) => b.ec.length));
-          for (let i = 0; i < maxEcLen; i++) {
-            for (const b of blocks) {
-              if (i < b.ec.length) finalStream.push(b.ec[i]);
-            }
-          }
-
-          return { version, codewords: finalStream };
-        }
-
-        function buildMatrix(version, codewords) {
-          const size = version * 4 + 17;
-          const modules = Array.from({ length: size }, () => new Int8Array(size));
-          const isFunction = Array.from({ length: size }, () => new Uint8Array(size));
-
-          const setFunc = (r, c, dark) => {
-            if (r < 0 || r >= size || c < 0 || c >= size) return;
-            modules[r][c] = dark ? 1 : -1;
-            isFunction[r][c] = 1;
-          };
-
-          const placeFinder = (row, col) => {
-            for (let dr = -1; dr <= 7; dr++) {
-              for (let dc = -1; dc <= 7; dc++) {
-                const r = row + dr;
-                const c = col + dc;
-                if (r < 0 || r >= size || c < 0 || c >= size) continue;
-                const dark =
-                  dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
-                  (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
-                setFunc(r, c, dark);
-              }
-            }
-          };
-
-          placeFinder(0, 0);
-          placeFinder(0, size - 7);
-          placeFinder(size - 7, 0);
-
-          const centers = ALIGNMENT_PATTERNS[version];
-          for (let i = 0; i < centers.length; i++) {
-            for (let j = 0; j < centers.length; j++) {
-              const r0 = centers[i];
-              const c0 = centers[j];
-              if (isFunction[r0][c0]) continue;
-              for (let dr = -2; dr <= 2; dr++) {
-                for (let dc = -2; dc <= 2; dc++) {
-                  const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
-                  setFunc(r0 + dr, c0 + dc, dark);
-                }
-              }
-            }
-          }
-
-          for (let i = 8; i < size - 8; i++) {
-            if (!isFunction[6][i]) setFunc(6, i, i % 2 === 0);
-            if (!isFunction[i][6]) setFunc(i, 6, i % 2 === 0);
-          }
-
-          setFunc(size - 8, 8, true);
-
-          for (let i = 0; i < 9; i++) {
-            if (i !== 6) {
-              isFunction[8][i] = 1;
-              isFunction[i][8] = 1;
-            }
-          }
-          for (let i = 0; i < 8; i++) {
-            isFunction[8][size - 1 - i] = 1;
-            isFunction[size - 1 - i][8] = 1;
-          }
-
-          if (version >= 7) {
-            const vBits = VERSION_INFO[version];
-            for (let i = 0; i < 18; i++) {
-              const dark = ((vBits >>> i) & 1) === 1;
-              const a = Math.floor(i / 3);
-              const b = (i % 3) + size - 11;
-              setFunc(a, b, dark);
-              setFunc(b, a, dark);
-            }
-          }
-
-          const allBits = [];
-          for (const cw of codewords) {
-            for (let b = 7; b >= 0; b--) allBits.push((cw >>> b) & 1);
-          }
-
-          let bitIdx = 0;
-          let upward = true;
-          for (let right = size - 1; right >= 1; right -= 2) {
-            if (right === 6) right = 5;
-            for (let step = 0; step < size; step++) {
-              const r = upward ? size - 1 - step : step;
-              for (let dx = 0; dx < 2; dx++) {
-                const c = right - dx;
-                if (!isFunction[r][c]) {
-                  const bit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
-                  modules[r][c] = bit ? 1 : -1;
-                }
-              }
-            }
-            upward = !upward;
-          }
-
-          const applyMaskAndFormat = (maskId) => {
-            const grid = modules.map((row) => Int8Array.from(row));
-            for (let r = 0; r < size; r++) {
-              for (let c = 0; c < size; c++) {
-                if (isFunction[r][c]) continue;
-                let invert = false;
-                switch (maskId) {
-                  case 0: invert = (r + c) % 2 === 0; break;
-                  case 1: invert = r % 2 === 0; break;
-                  case 2: invert = c % 3 === 0; break;
-                  case 3: invert = (r + c) % 3 === 0; break;
-                  case 4: invert = (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; break;
-                  case 5: invert = ((r * c) % 2) + ((r * c) % 3) === 0; break;
-                  case 6: invert = (((r * c) % 2) + ((r * c) % 3)) % 2 === 0; break;
-                  case 7: invert = (((r + c) % 2) + ((r * c) % 3)) % 2 === 0; break;
-                }
-                if (invert) grid[r][c] = grid[r][c] === 1 ? -1 : 1;
-              }
-            }
-
-            const fmt = FORMAT_INFO_M[maskId];
-            for (let i = 0; i <= 5; i++) grid[8][i] = ((fmt >>> (14 - i)) & 1) ? 1 : -1;
-            grid[8][7] = ((fmt >>> 8) & 1) ? 1 : -1;
-            grid[8][8] = ((fmt >>> 7) & 1) ? 1 : -1;
-            grid[7][8] = ((fmt >>> 6) & 1) ? 1 : -1;
-            for (let i = 0; i <= 5; i++) grid[5 - i][8] = ((fmt >>> (5 - i)) & 1) ? 1 : -1;
-
-            for (let i = 0; i <= 7; i++) grid[size - 1 - i][8] = ((fmt >>> (14 - i)) & 1) ? 1 : -1;
-            for (let i = 0; i <= 7; i++) grid[8][size - 8 + i] = ((fmt >>> (7 - i)) & 1) ? 1 : -1;
-
-            return grid;
-          };
-
-          const computePenalty = (grid) => {
-            let penalty = 0;
-            for (let r = 0; r < size; r++) {
-              let runColor = grid[r][0], runLen = 1;
-              for (let c = 1; c < size; c++) {
-                if (grid[r][c] === runColor) {
-                  runLen++;
-                  if (runLen === 5) penalty += 3;
-                  else if (runLen > 5) penalty += 1;
-                } else {
-                  runColor = grid[r][c];
-                  runLen = 1;
-                }
-              }
-            }
-            for (let c = 0; c < size; c++) {
-              let runColor = grid[0][c], runLen = 1;
-              for (let r = 1; r < size; r++) {
-                if (grid[r][c] === runColor) {
-                  runLen++;
-                  if (runLen === 5) penalty += 3;
-                  else if (runLen > 5) penalty += 1;
-                } else {
-                  runColor = grid[r][c];
-                  runLen = 1;
-                }
-              }
-            }
-            for (let r = 0; r < size - 1; r++) {
-              for (let c = 0; c < size - 1; c++) {
-                const v = grid[r][c];
-                if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) {
-                  penalty += 3;
-                }
-              }
-            }
-            return penalty;
-          };
-
-          let bestGrid = null;
-          let lowestPenalty = Infinity;
-          for (let m = 0; m < 8; m++) {
-            const candidate = applyMaskAndFormat(m);
-            const pen = computePenalty(candidate);
-            if (pen < lowestPenalty) {
-              lowestPenalty = pen;
-              bestGrid = candidate;
-            }
-          }
-          return { size, grid: bestGrid };
-        }
-
-        return {
-          renderSvg(text) {
-            const { version, codewords } = encodeDataCodewords(text);
-            const { size, grid } = buildMatrix(version, codewords);
-            const quiet = 4;
-            const totalDim = size + quiet * 2;
-
-            let rects = "";
-            for (let r = 0; r < size; r++) {
-              for (let c = 0; c < size; c++) {
-                if (grid[r][c] === 1) {
-                  rects += `<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1"/>`;
-                }
-              }
-            }
-
-            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalDim} ${totalDim}" width="248" height="248" shape-rendering="crispEdges"><rect width="${totalDim}" height="${totalDim}" fill="#ffffff"/><g fill="#000000">${rects}</g></svg>`;
-          }
-        };
-      })();
-
-      /* =========================================================================
-       * 5. PASSIVE 60FPS AUDIO VISUALIZER
-       * ========================================================================= */
-      class PassiveAudioVisualizer {
-        constructor(canvasEl, meterFillEl) {
-          this.canvas = canvasEl;
-          this.ctx = canvasEl ? canvasEl.getContext("2d") : null;
-          this.meterFill = meterFillEl;
-          this.analyser = null;
-          this.rafId = null;
-          this.timeData = null;
-          this.freqData = null;
-          this.levelCallback = null;
-        }
-
-        attachAnalyser(analyserNode, levelCallback = null) {
-          this.analyser = analyserNode;
-          this.levelCallback = levelCallback;
-          if (analyserNode) {
-            this.timeData = new Uint8Array(analyserNode.fftSize);
-            this.freqData = new Uint8Array(analyserNode.frequencyBinCount);
-          }
-          this.start();
-        }
-
-        start() {
-          if (this.rafId) return;
-          const draw = () => {
-            this.rafId = requestAnimationFrame(draw);
-            this.renderFrame();
-          };
-          this.rafId = requestAnimationFrame(draw);
-        }
-
-        stop() {
-          if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
-            this.rafId = null;
-          }
-          if (this.meterFill) this.meterFill.style.width = "0%";
-          this.clearCanvas();
-        }
-
-        clearCanvas() {
-          if (!this.ctx || !this.canvas) return;
-          const { width, height } = this.canvas;
-          this.ctx.fillStyle = "#070b13";
-          this.ctx.fillRect(0, 0, width, height);
-          this.ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
-          this.ctx.lineWidth = 2;
-          this.ctx.beginPath();
-          this.ctx.moveTo(0, height / 2);
-          this.ctx.lineTo(width, height / 2);
-          this.ctx.stroke();
-        }
-
-        renderFrame() {
-          if (!this.analyser || !this.ctx || !this.canvas) {
-            this.clearCanvas();
-            return;
-          }
-
-          this.analyser.getByteTimeDomainData(this.timeData);
-          this.analyser.getByteFrequencyData(this.freqData);
-
-          let sumSq = 0;
-          for (let i = 0; i < this.timeData.length; i++) {
-            const norm = (this.timeData[i] - 128) / 128;
-            sumSq += norm * norm;
-          }
-          const rms = Math.sqrt(sumSq / this.timeData.length);
-          const db = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
-          const pct = Math.max(0, Math.min(100, ((db + 65) / 65) * 100));
-
-          if (this.meterFill) {
-            this.meterFill.style.width = `${pct.toFixed(1)}%`;
-          }
-          if (this.levelCallback) {
-            this.levelCallback(db, rms);
-          }
-
-          const { width, height } = this.canvas;
-          const ctx = this.ctx;
-          ctx.fillStyle = "#070b13";
-          ctx.fillRect(0, 0, width, height);
-
-          const barCount = 48;
-          const step = Math.max(1, Math.floor(this.freqData.length / barCount));
-          const barWidth = width / barCount;
-          ctx.fillStyle = "rgba(99, 102, 241, 0.24)";
-          for (let i = 0; i < barCount; i++) {
-            const val = this.freqData[i * step] / 255;
-            const barH = val * height * 0.85;
-            ctx.fillRect(i * barWidth + 1, height - barH, Math.max(1, barWidth - 2), barH);
-          }
-
-          ctx.lineWidth = 2.2;
-          ctx.strokeStyle = "#38bdf8";
-          ctx.beginPath();
-          const sliceWidth = width / this.timeData.length;
-          let x = 0;
-          for (let i = 0; i < this.timeData.length; i++) {
-            const v = this.timeData[i] / 128.0;
-            const y = (v * height) / 2;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-            x += sliceWidth;
-          }
-          ctx.lineTo(width, height / 2);
-          ctx.stroke();
-        }
-      }
-
-      /* =========================================================================
-       * 6. PEERJS LOADER (Multi-CDN Resilience)
-       * ========================================================================= */
-      const PeerLoader = {
-        loadPromise: null,
-        ensureLoaded() {
-          if (window.Peer) return Promise.resolve(window.Peer);
-          if (this.loadPromise) return this.loadPromise;
-
-          const cdns = [
-            "https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js",
-            "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js",
-            "https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
-          ];
-
-          this.loadPromise = new Promise((resolve, reject) => {
-            let idx = 0;
-            const tryNext = () => {
-              if (window.Peer) return resolve(window.Peer);
-              if (idx >= cdns.length) {
-                this.loadPromise = null;
-                return reject(new Error("Unable to load WebRTC signaling library (PeerJS). Check internet connection."));
-              }
-              const script = document.createElement("script");
-              script.src = cdns[idx++];
-              script.async = true;
-              script.onload = () => {
-                if (window.Peer) resolve(window.Peer);
-                else tryNext();
-              };
-              script.onerror = () => tryNext();
-              document.head.appendChild(script);
-            };
-            tryNext();
-          });
-
-          return this.loadPromise;
-        }
-      };
-
-      /* =========================================================================
-       * 7. HOST BROADCAST ENGINE (Resilient Startup + Chromium Pull Fix)
-       * ========================================================================= */
-      class HostBroadcastEngine {
-        constructor(callbacks) {
-          this.cb = callbacks;
-          this.isLive = false;
-          this.isStarting = false;
-          this.roomCode = "";
-          this.audioCtx = null;
-          this.rawStream = null;
-          this.sourceNode = null;
-          this.hpfNode = null;
-          this.sensitivityGain = null;
-          this.gateGain = null;
-          this.analyserNode = null;
-          this.destNode = null;
-          this.silentSinkGain = null;
-          this.keepaliveOsc = null;
-          this.keepaliveGain = null;
-          this.gateInterval = null;
-          this.timerInterval = null;
-          this.startTime = 0;
-          this.sensitivityPercent = 45; // Locked-in 45% default
-          this.gateThresholdDb = -46;   // Locked-in -46 dB gate
-          this.peer = null;
-          this.activeCalls = new Map();
-          this.bridgePopup = null;
-          this.bridgeNextPlayTime = 0;
-        }
-
-        ensureAudioContextSync() {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) {
-            throw new Error("Web Audio API is not supported in this browser.");
-          }
-          if (!this.audioCtx || this.audioCtx.state === "closed") {
-            this.audioCtx = new AudioCtx();
-          }
-          if (this.audioCtx.state === "suspended") {
-            this.audioCtx.resume().catch(() => {});
-          }
-          if (!this.hpfNode) {
-            this.setupDspChain();
-          }
-        }
-
-        buildMicBridgePopupHtml() {
-          return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8"/>
-  <title>WaveCast Mic Permission Bridge</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #090d16; color: #f8fafc; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 20px; text-align: center; }
-    .box { background: #161f33; border: 1px solid rgba(148,163,184,0.25); border-radius: 16px; padding: 26px; max-width: 380px; }
-    button { background: #10b981; color: #fff; border: none; border-radius: 10px; padding: 14px 20px; font-weight: 700; font-size: 1rem; cursor: pointer; width: 100%; margin-top: 14px; }
-  </style>
-</head>
-<body>
-  <div class="box">
-    <h2>Microphone Bridge</h2>
-    <p id="msg">Click below to grant top-level microphone access and relay live audio to WaveCast Host.</p>
-    <button id="startBtn">Enable &amp; Relay Microphone</button>
-  </div>
-  <script>
-    document.getElementById("startBtn").onclick = async () => {
-      const msg = document.getElementById("msg");
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx({ sampleRate: 48000 });
-        if (ctx.state === "suspended") await ctx.resume();
-        let stream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: { autoGainControl: false, echoCancellation: true, noiseSuppression: true }
-          });
-        } catch (_) {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        }
-        const src = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(2048, 1, 1);
-        const zeroGain = ctx.createGain();
-        zeroGain.gain.value = 0;
-        proc.onaudioprocess = (e) => {
-          if (!window.opener || window.opener.closed) { window.close(); return; }
-          const input = e.inputBuffer.getChannelData(0);
-          const copy = new Float32Array(input.length);
-          copy.set(input);
-          window.opener.postMessage({ type: "WAVECAST_BRIDGE_PCM", sampleRate: ctx.sampleRate, pcm: copy }, "*", [copy.buffer]);
-        };
-        src.connect(proc);
-        proc.connect(zeroGain);
-        zeroGain.connect(ctx.destination);
-        msg.textContent = "Microphone active! Keep this window open while broadcasting.";
-        document.getElementById("startBtn").style.display = "none";
-      } catch (err) {
-        msg.textContent = "Microphone error: " + err.message;
-      }
-    };
-  <\/script>
-</body>
-</html>`;
-        }
-
-        setupMicBridgeReceiver() {
-          window.addEventListener("message", async (event) => {
-            if (!event.data || event.data.type !== "WAVECAST_BRIDGE_PCM") return;
-            try {
-              this.ensureAudioContextSync();
-              if (this.audioCtx.state === "suspended") {
-                await this.audioCtx.resume();
-              }
-              const pcm = event.data.pcm;
-              const sr = event.data.sampleRate || this.audioCtx.sampleRate;
-              if (!pcm || !pcm.length) return;
-
-              const buf = this.audioCtx.createBuffer(1, pcm.length, sr);
-              buf.copyToChannel(pcm, 0);
-              const bufSrc = this.audioCtx.createBufferSource();
-              bufSrc.buffer = buf;
-              bufSrc.connect(this.hpfNode);
-
-              const now = this.audioCtx.currentTime;
-              if (this.bridgeNextPlayTime < now || this.bridgeNextPlayTime > now + 0.25) {
-                this.bridgeNextPlayTime = now + 0.02;
-              }
-              bufSrc.start(this.bridgeNextPlayTime);
-              this.bridgeNextPlayTime += buf.duration;
-
-              if (this.cb.onMicStatusChange) {
-                this.cb.onMicStatusChange("Mic: Bridge Active");
-              }
-              if (this.cb.onAnalyserReady) {
-                this.cb.onAnalyserReady(this.analyserNode);
-              }
-            } catch (_) {}
-          });
-        }
-
-        openMicPermissionBridge() {
-          try {
-            this.ensureAudioContextSync();
-          } catch (_) {}
-          const html = this.buildMicBridgePopupHtml();
-          const blob = new Blob([html], { type: "text/html" });
-          const url = URL.createObjectURL(blob);
-          this.bridgePopup = window.open(url, "WaveCastMicBridge", "width=440,height=340");
-        }
-
-        setupDspChain() {
-          this.hpfNode = this.audioCtx.createBiquadFilter();
-          this.hpfNode.type = "highpass";
-          this.hpfNode.frequency.value = 100;
-          this.hpfNode.Q.value = 0.707;
-
-          this.sensitivityGain = this.audioCtx.createGain();
-          this.sensitivityGain.gain.value = this.sensitivityPercent / 100;
-
-          this.gateGain = this.audioCtx.createGain();
-          this.gateGain.gain.value = 1.0;
-
-          this.analyserNode = this.audioCtx.createAnalyser();
-          this.analyserNode.fftSize = 1024;
-          this.analyserNode.smoothingTimeConstant = 0.75;
-
-          this.destNode = this.audioCtx.createMediaStreamDestination();
-
-          this.silentSinkGain = this.audioCtx.createGain();
-          this.silentSinkGain.gain.value = 0;
-          this.silentSinkGain.connect(this.audioCtx.destination);
-
-          this.keepaliveOsc = this.audioCtx.createOscillator();
-          this.keepaliveOsc.frequency.value = 20;
-          this.keepaliveGain = this.audioCtx.createGain();
-          this.keepaliveGain.gain.value = 0.00001;
-          this.keepaliveOsc.connect(this.keepaliveGain);
-          this.keepaliveGain.connect(this.destNode);
-          this.keepaliveOsc.start();
-
-          this.hpfNode.connect(this.sensitivityGain);
-          this.sensitivityGain.connect(this.analyserNode);
-          this.analyserNode.connect(this.gateGain);
-          this.gateGain.connect(this.destNode);
-          this.analyserNode.connect(this.silentSinkGain);
-
-          const timeBuf = new Float32Array(this.analyserNode.fftSize);
-          if (this.gateInterval) clearInterval(this.gateInterval);
-          this.gateInterval = setInterval(() => {
-            if (!this.analyserNode || !this.gateGain || !this.audioCtx) return;
-            this.analyserNode.getFloatTimeDomainData(timeBuf);
-            let sum = 0;
-            for (let i = 0; i < timeBuf.length; i++) sum += timeBuf[i] * timeBuf[i];
-            const rms = Math.sqrt(sum / timeBuf.length);
-            const db = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
-            const isOpen = db >= this.gateThresholdDb;
-            const targetGain = isOpen ? 1.0 : 0.0;
-            this.gateGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, isOpen ? 0.012 : 0.085);
-            if (this.cb.onGateState) this.cb.onGateState(isOpen, db);
-          }, 30);
-        }
-
-        setSensitivity(percent) {
-          this.sensitivityPercent = percent;
-          if (this.sensitivityGain && this.audioCtx) {
-            this.sensitivityGain.gain.setTargetAtTime(percent / 100, this.audioCtx.currentTime, 0.02);
-          }
-        }
-
-        async attachMicrophoneStream(deviceId = "") {
-          this.ensureAudioContextSync();
-
-          if (this.sourceNode) {
-            try { this.sourceNode.disconnect(); } catch (_) {}
-            this.sourceNode = null;
-          }
-          if (this.rawStream) {
-            this.rawStream.getTracks().forEach((t) => t.stop());
-            this.rawStream = null;
-          }
-
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Microphone API unavailable (ensure page is opened over HTTPS, not HTTP or file://).");
-          }
-
-          const primaryConstraints = {
-            audio: {
-              autoGainControl: false,
-              echoCancellation: true,
-              noiseSuppression: true,
-              ...(deviceId ? { deviceId: { ideal: deviceId } } : {})
-            }
-          };
-
-          try {
-            this.rawStream = await Utils.withTimeout(
-              navigator.mediaDevices.getUserMedia(primaryConstraints),
-              10000,
-              "Microphone permission timed out after 10s. Check browser mic prompt or Bluetooth headset."
-            );
-          } catch (_) {
-            this.rawStream = await Utils.withTimeout(
-              navigator.mediaDevices.getUserMedia({ audio: true }),
-              10000,
-              "Microphone permission timed out after 10s. Check browser mic prompt or permissions."
-            );
-          }
-
-          const track = this.rawStream.getAudioTracks()[0];
-          if (track) {
-            track.enabled = true;
-            if (this.cb.onMicStatusChange) {
-              const shortLabel = (track.label || "Active Mic").slice(0, 26);
-              this.cb.onMicStatusChange(`Mic: ${shortLabel}`);
-            }
-          }
-
-          const rawSink = document.getElementById("host-raw-sink");
-          if (rawSink) {
-            rawSink.srcObject = this.rawStream;
-            rawSink.muted = true;
-            rawSink.play().catch(() => {});
-          }
-
-          if (this.audioCtx.state === "suspended") {
-            await this.audioCtx.resume();
-          }
-
-          this.sourceNode = this.audioCtx.createMediaStreamSource(this.rawStream);
-          this.sourceNode.connect(this.hpfNode);
-
-          if (this.cb.onAnalyserReady) {
-            this.cb.onAnalyserReady(this.analyserNode);
-          }
-        }
-
-        async startBroadcast(deviceId = "") {
-          if (this.isLive || this.isStarting) return;
-          this.isStarting = true;
-
-          try {
-            this.ensureAudioContextSync();
-
-            this.roomCode = Utils.generateRoomCode();
-            this.isLive = true;
-
-            if (this.cb.onLiveStarted) {
-              this.cb.onLiveStarted(this.roomCode, this.destNode ? this.destNode.stream : null);
-            }
-
-            this.startTime = Date.now();
-            if (this.timerInterval) clearInterval(this.timerInterval);
-            this.timerInterval = setInterval(() => {
-              const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
-              if (this.cb.onTimerTick) this.cb.onTimerTick(Utils.formatDuration(elapsed));
-            }, 1000);
-
-            try {
-              await this.attachMicrophoneStream(deviceId);
-            } catch (micErr) {
-              if (this.cb.onMicStatusChange) {
-                this.cb.onMicStatusChange("Mic: Blocked / Bridge Needed");
-              }
-              if (this.cb.onError) {
-                this.cb.onError(`Microphone capture warning: ${micErr.message}`);
-              }
-            }
-
-            try {
-              const PeerClass = await PeerLoader.ensureLoaded();
-              const hostPeerId = `wavecast-live-room-${this.roomCode}`;
-              this.peer = new PeerClass(hostPeerId, {
-                debug: 0,
-                config: {
-                  iceServers: [
-                    { urls: "stun:stun.l.google.com:19302" },
-                    { urls: "stun:stun1.l.google.com:19302" }
-                  ]
-                }
-              });
-
-              this.peer.on("open", () => {
-                if (this.cb.onSignalingReady) this.cb.onSignalingReady(this.roomCode);
-              });
-
-              this.peer.on("connection", (conn) => {
-                conn.on("data", (msg) => {
-                  if (msg && msg.type === "HELLO_LISTENER" && this.destNode) {
-                    const call = this.peer.call(conn.peer, this.destNode.stream);
-                    if (call) {
-                      this.activeCalls.set(conn.peer, call);
-                      this.updateListenerCount();
-                      call.on("close", () => {
-                        this.activeCalls.delete(conn.peer);
-                        this.updateListenerCount();
-                      });
-                      call.on("error", () => {
-                        this.activeCalls.delete(conn.peer);
-                        this.updateListenerCount();
-                      });
-                    }
-                  }
-                });
-                conn.on("close", () => {
-                  this.activeCalls.delete(conn.peer);
-                  this.updateListenerCount();
-                });
-              });
-
-              this.peer.on("error", (err) => {
-                if (this.cb.onError) {
-                  this.cb.onError(`Broadcast network notice: ${err.type || err.message}`);
-                }
-              });
-            } catch (netErr) {
-              if (this.cb.onError) {
-                this.cb.onError(netErr.message);
-              }
-            }
-          } catch (fatalErr) {
-            this.isLive = false;
-            if (this.cb.onError) {
-              this.cb.onError(`Could not start broadcast: ${fatalErr.message}`);
-            }
-          } finally {
-            this.isStarting = false;
-          }
-        }
-
-        updateListenerCount() {
-          if (this.cb.onListenerCountChange) {
-            this.cb.onListenerCountChange(this.activeCalls.size);
-          }
-        }
-
-        stopBroadcast() {
-          if (this.cb.onBeforeBroadcastStop) {
-            this.cb.onBeforeBroadcastStop();
-          }
-
-          this.isLive = false;
-          this.isStarting = false;
-          if (this.timerInterval) {
-            clearInterval(this.timerInterval);
-            this.timerInterval = null;
-          }
-          if (this.gateInterval) {
-            clearInterval(this.gateInterval);
-            this.gateInterval = null;
-          }
-          this.activeCalls.forEach((call) => {
-            try { call.close(); } catch (_) {}
-          });
-          this.activeCalls.clear();
-          this.updateListenerCount();
-
-          if (this.peer) {
-            try { this.peer.destroy(); } catch (_) {}
-            this.peer = null;
-          }
-          if (this.rawStream) {
-            this.rawStream.getTracks().forEach((t) => t.stop());
-            this.rawStream = null;
-          }
-          const rawSink = document.getElementById("host-raw-sink");
-          if (rawSink) rawSink.srcObject = null;
-
-          if (this.keepaliveOsc) {
-            try { this.keepaliveOsc.stop(); } catch (_) {}
-            this.keepaliveOsc = null;
-          }
-          if (this.audioCtx) {
-            try { this.audioCtx.close(); } catch (_) {}
-            this.audioCtx = null;
-          }
-          this.hpfNode = null;
-          this.sensitivityGain = null;
-          this.gateGain = null;
-          this.analyserNode = null;
-          this.destNode = null;
-          this.silentSinkGain = null;
-
-          if (this.cb.onBroadcastStopped) {
-            this.cb.onBroadcastStopped();
-          }
-        }
-      }
-
-      /* =========================================================================
-       * 8. LISTENER CLIENT ENGINE (Strict Receiver + Recording Bus + Reconnect)
-       * ========================================================================= */
-      class ListenerClientEngine {
-        constructor(callbacks) {
-          this.cb = callbacks;
-          this.roomCode = "";
-          this.peer = null;
-          this.conn = null;
-          this.activeCall = null;
-          this.remoteStream = null;
-          this.audioCtx = null;
-          this.streamSourceNode = null;
-          this.analyserNode = null;
-          this.recordDestNode = null;
-          this.reconnectTimer = null;
-          this.isConnected = false;
-        }
-
-        ensureListenerAudioGraph() {
-          if (!this.audioCtx || this.audioCtx.state === "closed") {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            this.audioCtx = new AudioCtx();
-          }
-          if (!this.analyserNode) {
-            this.analyserNode = this.audioCtx.createAnalyser();
-            this.analyserNode.fftSize = 512;
-          }
-          if (!this.recordDestNode) {
-            this.recordDestNode = this.audioCtx.createMediaStreamDestination();
-            const osc = this.audioCtx.createOscillator();
-            const g = this.audioCtx.createGain();
-            osc.frequency.value = 20;
-            g.gain.value = 0.00001;
-            osc.connect(g);
-            g.connect(this.recordDestNode);
-            osc.start();
-          }
-        }
-
-        async unlockAudioContextAndPlayer(audioEl) {
-          this.ensureListenerAudioGraph();
-          if (this.audioCtx.state === "suspended") {
-            await this.audioCtx.resume();
-          }
-          if (audioEl) {
-            audioEl.muted = false;
-            if (this.remoteStream) {
-              audioEl.srcObject = this.remoteStream;
-            }
-            try {
-              await audioEl.play();
-            } catch (_) {}
-          }
-        }
-
-        playTestChime() {
-          this.ensureListenerAudioGraph();
-          const ctx = this.audioCtx;
-          if (ctx.state === "suspended") ctx.resume();
-
-          const now = ctx.currentTime;
-          [523.25, 659.25, 783.99].forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.value = freq;
-            gain.gain.setValueAtTime(0.001, now + idx * 0.11);
-            gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.11 + 0.03);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.35);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.11);
-            osc.stop(now + idx * 0.11 + 0.36);
-          });
-        }
-
-        async joinRoom(roomCode, audioEl) {
-          this.roomCode = (roomCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-          if (this.roomCode.length !== 6) return;
-
-          this.cleanupConnectionOnly();
-          if (this.cb.onStatusChange) {
-            this.cb.onStatusChange("connecting", `Connecting to Room ${this.roomCode}...`);
-          }
-
-          try {
-            const PeerClass = await PeerLoader.ensureLoaded();
-            this.peer = new PeerClass({
-              debug: 0,
-              config: {
-                iceServers: [
-                  { urls: "stun:stun.l.google.com:19302" },
-                  { urls: "stun:stun1.l.google.com:19302" }
-                ]
-              }
-            });
-
-            this.peer.on("open", () => {
-              const targetHostId = `wavecast-live-room-${this.roomCode}`;
-              this.conn = this.peer.connect(targetHostId, { reliable: true });
-
-              this.conn.on("open", () => {
-                this.conn.send({ type: "HELLO_LISTENER" });
-                if (this.cb.onStatusChange) {
-                  this.cb.onStatusChange("connecting", `Handshaking with Speaker (${this.roomCode})...`);
-                }
-              });
-
-              this.conn.on("error", () => this.scheduleReconnect(audioEl));
-              this.conn.on("close", () => this.scheduleReconnect(audioEl));
-            });
-
-            this.peer.on("call", (call) => {
-              this.activeCall = call;
-              call.answer();
-
-              call.on("stream", async (stream) => {
-                this.isConnected = true;
-                this.remoteStream = stream;
-                if (this.reconnectTimer) {
-                  clearTimeout(this.reconnectTimer);
-                  this.reconnectTimer = null;
-                }
-
-                if (audioEl) {
-                  audioEl.srcObject = stream;
-                  try {
-                    await audioEl.play();
-                  } catch (_) {}
-                }
-
-                try {
-                  this.ensureListenerAudioGraph();
-                  if (this.streamSourceNode) {
-                    try { this.streamSourceNode.disconnect(); } catch (_) {}
-                  }
-                  this.streamSourceNode = this.audioCtx.createMediaStreamSource(stream);
-                  this.streamSourceNode.connect(this.analyserNode);
-                  this.streamSourceNode.connect(this.recordDestNode);
-
-                  if (this.cb.onAnalyserReady) this.cb.onAnalyserReady(this.analyserNode);
-                  if (this.cb.onRecordStreamReady) {
-                    this.cb.onRecordStreamReady(this.recordDestNode.stream, this.roomCode);
-                  }
-                } catch (_) {
-                  if (this.cb.onRecordStreamReady) {
-                    this.cb.onRecordStreamReady(stream, this.roomCode);
-                  }
-                }
-
-                if (this.cb.onStatusChange) {
-                  this.cb.onStatusChange("live", `Connected Live • Room ${this.roomCode}`);
-                }
-              });
-
-              call.on("close", () => {
-                this.isConnected = false;
-                this.scheduleReconnect(audioEl);
-              });
-
-              call.on("error", () => {
-                this.isConnected = false;
-                this.scheduleReconnect(audioEl);
-              });
-            });
-
-            this.peer.on("error", () => {
-              this.scheduleReconnect(audioEl);
-            });
-          } catch (err) {
-            if (this.cb.onStatusChange) {
-              this.cb.onStatusChange("connecting", `Retrying connection (${err.message})...`);
-            }
-            this.scheduleReconnect(audioEl);
-          }
-        }
-
-        scheduleReconnect(audioEl) {
-          if (this.reconnectTimer || !this.roomCode) return;
-          if (this.cb.onStatusChange) {
-            this.cb.onStatusChange("connecting", `Waiting for Speaker in Room ${this.roomCode}... (Auto-retrying)`);
-          }
-          this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = null;
-            this.joinRoom(this.roomCode, audioEl);
-          }, 2500);
-        }
-
-        cleanupConnectionOnly() {
-          this.isConnected = false;
-          if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-          }
-          if (this.activeCall) {
-            try { this.activeCall.close(); } catch (_) {}
-            this.activeCall = null;
-          }
-          if (this.conn) {
-            try { this.conn.close(); } catch (_) {}
-            this.conn = null;
-          }
-          if (this.peer) {
-            try { this.peer.destroy(); } catch (_) {}
-            this.peer = null;
-          }
-        }
-      }
-
-      /* =========================================================================
-       * 9. APPLICATION UI CONTROLLER & BOOTSTRAP
-       * ========================================================================= */
-      const els = {
-        viewHost: document.getElementById("view-host"),
-        viewListener: document.getElementById("view-listener"),
-        headerSubtitle: document.getElementById("header-subtitle"),
-        btnSwitchListenerMode: document.getElementById("btn-switch-listener-mode"),
-        globalStatusPill: document.getElementById("global-status-pill"),
-        globalStatusText: document.getElementById("global-status-text"),
-
-        // Host elements
-        hostInsecureNotice: document.getElementById("host-insecure-notice"),
-        hostIframeMicNotice: document.getElementById("host-iframe-mic-notice"),
-        hostGateBadge: document.getElementById("host-gate-badge"),
-        hostMicStateTag: document.getElementById("host-mic-state-tag"),
-        hostWakeLockTag: document.getElementById("host-wakelock-tag"),
-        micDeviceSelect: document.getElementById("mic-device-select"),
-        btnRefreshMics: document.getElementById("btn-refresh-mics"),
-        hostVisualizerCanvas: document.getElementById("host-visualizer-canvas"),
-        hostLevelFill: document.getElementById("host-level-fill"),
-        hostDbReadout: document.getElementById("host-db-readout"),
-        micSensitivitySlider: document.getElementById("mic-sensitivity-slider"),
-        micSensitivityVal: document.getElementById("mic-sensitivity-val"),
-        btnGoLive: document.getElementById("btn-go-live"),
-        btnStopLive: document.getElementById("btn-stop-live"),
-        btnMicBridge: document.getElementById("btn-mic-bridge"),
-        hostErrorBox: document.getElementById("host-error-box"),
-        hostListenerCount: document.getElementById("host-listener-count"),
-        hostTimer: document.getElementById("host-timer"),
-
-        // Host Recording elements
-        hostRecStatus: document.getElementById("host-rec-status"),
-        btnHostRecord: document.getElementById("btn-host-record"),
-        btnHostRecordLabel: document.getElementById("btn-host-record-label"),
-        hostSavedClipBox: document.getElementById("host-saved-clip-box"),
-        hostSavedClipMeta: document.getElementById("host-saved-clip-meta"),
-        hostSavedAudioPreview: document.getElementById("host-saved-audio-preview"),
-        btnHostDownloadClip: document.getElementById("btn-host-download-clip"),
-
-        // QR Stage elements
-        qrStatusBadge: document.getElementById("qr-status-badge"),
-        hostQrStage: document.getElementById("host-qr-stage"),
-        qrIdleState: document.getElementById("qr-idle-state"),
-        qrUrlRequiredState: document.getElementById("qr-url-required-state"),
-        sandboxRoomCodeBadge: document.getElementById("sandbox-room-code-badge"),
-        sandboxPublicUrlInput: document.getElementById("sandbox-public-url-input"),
-        sandboxUrlWarning: document.getElementById("sandbox-url-warning"),
-        qrLiveState: document.getElementById("qr-live-state"),
-        liveRoomCodeText: document.getElementById("live-room-code-text"),
-        qrSvgContainer: document.getElementById("qr-svg-container"),
-        liveShareUrlText: document.getElementById("live-share-url-text"),
-        btnCopyListenerLink: document.getElementById("btn-copy-listener-link"),
-        btnOpenListenerPreview: document.getElementById("btn-open-listener-preview"),
-
-        // Listener elements
-        listenerRoomLabel: document.getElementById("listener-room-label"),
-        listenerManualJoin: document.getElementById("listener-manual-join"),
-        listenerRoomInput: document.getElementById("listener-room-input"),
-        btnListenerJoinRoom: document.getElementById("btn-listener-join-room"),
-        btnEnableListenerAudio: document.getElementById("btn-enable-listener-audio"),
-        listenerVisualizerCanvas: document.getElementById("listener-visualizer-canvas"),
-        listenerLevelFill: document.getElementById("listener-level-fill"),
-        btnListenerMute: document.getElementById("btn-listener-mute"),
-        listenerVolumeSlider: document.getElementById("listener-volume-slider"),
-        listenerVolumeVal: document.getElementById("listener-volume-val"),
-        btnTestPhoneSpeaker: document.getElementById("btn-test-phone-speaker"),
-        btnListenerReconnect: document.getElementById("btn-listener-reconnect"),
-        listenerStatusDetail: document.getElementById("listener-status-detail"),
-        listenerAudioPlayer: document.getElementById("listener-audio-player"),
-
-        // Listener Recording elements
-        listenerRecStatus: document.getElementById("listener-rec-status"),
-        btnListenerRecord: document.getElementById("btn-listener-record"),
-        btnListenerRecordLabel: document.getElementById("btn-listener-record-label"),
-        listenerSavedClipBox: document.getElementById("listener-saved-clip-box"),
-        listenerSavedClipMeta: document.getElementById("listener-saved-clip-meta"),
-        listenerSavedAudioPreview: document.getElementById("listener-saved-audio-preview"),
-        btnListenerDownloadClip: document.getElementById("btn-listener-download-clip")
-      };
-
-      const hostVisualizer = new PassiveAudioVisualizer(els.hostVisualizerCanvas, els.hostLevelFill);
-      const listenerVisualizer = new PassiveAudioVisualizer(els.listenerVisualizerCanvas, els.listenerLevelFill);
-
-      const wakeLockManager = new ScreenWakeLockManager((isActive, label) => {
-        if (!els.hostWakeLockTag) return;
-        els.hostWakeLockTag.textContent = label;
-        els.hostWakeLockTag.classList.toggle("wake-active", isActive);
-      });
-
-      const hostRecorder = new BroadcastAudioRecorder("host", {
-        onRecordingStarted() {
-          els.btnHostRecord.classList.add("recording-active");
-          els.btnHostRecordLabel.textContent = "Stop & Save Recording";
-          els.hostRecStatus.textContent = "REC 00:00";
-        },
-        onRecordingTick(durationLabel, sizeLabel) {
-          els.hostRecStatus.textContent = `REC ${durationLabel} • ${sizeLabel}`;
-        },
-        onRecordingSaved({ url, filename, sizeLabel, durationLabel }) {
-          els.btnHostRecord.classList.remove("recording-active");
-          els.btnHostRecordLabel.textContent = "Record Broadcast Audio";
-          els.hostRecStatus.textContent = `Saved (${durationLabel})`;
-          els.hostSavedClipMeta.textContent = `${filename} (${durationLabel} • ${sizeLabel})`;
-          els.hostSavedAudioPreview.src = url;
-          els.btnHostDownloadClip.href = url;
-          els.btnHostDownloadClip.download = filename;
-          els.hostSavedClipBox.classList.remove("hidden");
-        },
-        onError(msg) {
-          els.hostRecStatus.textContent = msg;
-        }
-      });
-
-      let activeListenerRecordStream = null;
-      const listenerRecorder = new BroadcastAudioRecorder("listener", {
-        onRecordingStarted() {
-          els.btnListenerRecord.classList.add("recording-active");
-          els.btnListenerRecordLabel.textContent = "Stop & Save Recording";
-          els.listenerRecStatus.textContent = "REC 00:00";
-        },
-        onRecordingTick(durationLabel, sizeLabel) {
-          els.listenerRecStatus.textContent = `REC ${durationLabel} • ${sizeLabel}`;
-        },
-        onRecordingSaved({ url, filename, sizeLabel, durationLabel }) {
-          els.btnListenerRecord.classList.remove("recording-active");
-          els.btnListenerRecordLabel.textContent = "Record Live Stream";
-          els.listenerRecStatus.textContent = `Saved (${durationLabel})`;
-          els.listenerSavedClipMeta.textContent = `${filename} (${durationLabel} • ${sizeLabel})`;
-          els.listenerSavedAudioPreview.src = url;
-          els.btnListenerDownloadClip.href = url;
-          els.btnListenerDownloadClip.download = filename;
-          els.listenerSavedClipBox.classList.remove("hidden");
-        },
-        onError(msg) {
-          els.listenerRecStatus.textContent = msg;
-        }
-      });
-
-      function setGlobalStatus(mode, text) {
-        els.globalStatusPill.className = "status-pill" + (mode ? ` ${mode}` : "");
-        els.globalStatusText.textContent = text;
-      }
-
-      function updateHostStageQrState(roomCode) {
-        if (!roomCode) {
-          els.hostQrStage.classList.remove("active");
-          els.qrIdleState.classList.remove("hidden");
-          els.qrUrlRequiredState.classList.add("hidden");
-          els.qrLiveState.classList.add("hidden");
-          els.qrStatusBadge.textContent = "Ready";
-          return;
-        }
-
-        const listenerUrl = Utils.buildListenerUrl(roomCode);
-        if (!listenerUrl) {
-          els.hostQrStage.classList.remove("active");
-          els.qrIdleState.classList.add("hidden");
-          els.qrLiveState.classList.add("hidden");
-          els.qrUrlRequiredState.classList.remove("hidden");
-          els.sandboxRoomCodeBadge.textContent = roomCode;
-          els.qrStatusBadge.textContent = "URL Needed";
-          return;
-        }
-
-        try {
-          const svgMarkup = PureSvgQrEncoder.renderSvg(listenerUrl);
-          els.qrSvgContainer.innerHTML = svgMarkup;
-          els.liveRoomCodeText.textContent = roomCode;
-          els.liveShareUrlText.textContent = listenerUrl;
-          els.hostQrStage.classList.add("active");
-          els.qrIdleState.classList.add("hidden");
-          els.qrUrlRequiredState.classList.add("hidden");
-          els.qrLiveState.classList.remove("hidden");
-          els.qrStatusBadge.textContent = "QR Live";
-        } catch (err) {
-          els.hostErrorBox.textContent = `QR Generation Error: ${err.message}`;
-          els.hostErrorBox.classList.remove("hidden");
-        }
-      }
-
-      const hostEngine = new HostBroadcastEngine({
-        onLiveStarted(roomCode) {
-          els.btnGoLive.classList.add("hidden");
-          els.btnGoLive.disabled = false;
-          els.btnGoLive.textContent = "GO LIVE NOW";
-          els.btnStopLive.classList.remove("hidden");
-          els.hostErrorBox.classList.add("hidden");
-          els.btnHostRecord.disabled = false;
-          if (!hostRecorder.isRecording) {
-            els.hostRecStatus.textContent = "Ready to record";
-          }
-          setGlobalStatus("live", `LIVE • Room ${roomCode}`);
-          updateHostStageQrState(roomCode);
-        },
-        onSignalingReady(roomCode) {
-          setGlobalStatus("live", `LIVE • Room ${roomCode}`);
-        },
-        onMicStatusChange(statusText) {
-          els.hostMicStateTag.textContent = statusText;
-        },
-        onAnalyserReady(analyser) {
-          hostVisualizer.attachAnalyser(analyser, (db) => {
-            els.hostDbReadout.textContent = db > -95 ? `Level: ${db.toFixed(1)} dB` : "Level: -∞ dB";
-          });
-        },
-        onGateState(isOpen) {
-          if (isOpen) {
-            els.hostGateBadge.textContent = "GATE OPEN";
-            els.hostGateBadge.className = "badge gate-open";
-          } else {
-            els.hostGateBadge.textContent = "GATED (-46 dB)";
-            els.hostGateBadge.className = "badge gate-closed";
-          }
-        },
-        onTimerTick(formatted) {
-          els.hostTimer.textContent = formatted;
-        },
-        onListenerCountChange(count) {
-          els.hostListenerCount.textContent = String(count);
-        },
-        onError(msg) {
-          els.btnGoLive.disabled = false;
-          els.btnGoLive.textContent = "GO LIVE NOW";
-          els.hostErrorBox.textContent = msg;
-          els.hostErrorBox.classList.remove("hidden");
-          els.btnMicBridge.classList.remove("hidden");
-        },
-        onBeforeBroadcastStop() {
-          if (hostRecorder.isRecording) {
-            hostRecorder.stop();
-          }
-        },
-        onBroadcastStopped() {
-          wakeLockManager.release();
-          hostVisualizer.stop();
-          els.btnStopLive.classList.add("hidden");
-          els.btnGoLive.classList.remove("hidden");
-          els.btnGoLive.disabled = false;
-          els.btnGoLive.textContent = "GO LIVE NOW";
-          els.btnHostRecord.disabled = true;
-          els.hostRecStatus.textContent = "Ready (Go Live to record)";
-          els.hostTimer.textContent = "00:00";
-          els.hostMicStateTag.textContent = "Mic: Idle";
-          els.hostDbReadout.textContent = "Level: -∞ dB";
-          els.hostGateBadge.textContent = "GATED (-46 dB)";
-          els.hostGateBadge.className = "badge gate-closed";
-          setGlobalStatus("", "Standby");
-          updateHostStageQrState("");
-        }
-      });
-
-      hostEngine.setupMicBridgeReceiver();
-
-      const listenerEngine = new ListenerClientEngine({
-        onStatusChange(mode, text) {
-          setGlobalStatus(mode, mode === "live" ? "Receiving Live Audio" : "Connecting...");
-          els.listenerStatusDetail.textContent = text;
-        },
-        onAnalyserReady(analyser) {
-          listenerVisualizer.attachAnalyser(analyser);
-        },
-        onRecordStreamReady(stream) {
-          activeListenerRecordStream = stream;
-          els.btnListenerRecord.disabled = false;
-          if (!listenerRecorder.isRecording) {
-            els.listenerRecStatus.textContent = "Ready to save";
-          }
-        }
-      });
-
-      async function populateMicrophones() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const audioInputs = devices.filter((d) => d.kind === "audioinput");
-          const current = els.micDeviceSelect.value;
-          els.micDeviceSelect.innerHTML = `<option value="">Default System Microphone</option>`;
-          audioInputs.forEach((dev, idx) => {
-            const opt = document.createElement("option");
-            opt.value = dev.deviceId;
-            opt.textContent = dev.label || `Microphone ${idx + 1}`;
-            els.micDeviceSelect.appendChild(opt);
-          });
-          if (current) els.micDeviceSelect.value = current;
-        } catch (_) {}
-      }
-
-      // Host Event Bindings
-      els.btnRefreshMics.addEventListener("click", populateMicrophones);
-
-      els.micDeviceSelect.addEventListener("change", async () => {
-        if (hostEngine.isLive) {
-          try {
-            await hostEngine.attachMicrophoneStream(els.micDeviceSelect.value);
-            els.hostErrorBox.classList.add("hidden");
-          } catch (err) {
-            els.hostErrorBox.textContent = `Could not switch microphone: ${err.message}`;
-            els.hostErrorBox.classList.remove("hidden");
-          }
-        }
-      });
-
-      els.micSensitivitySlider.addEventListener("input", (e) => {
-        const val = Number(e.target.value);
-        els.micSensitivityVal.textContent = `${val}%`;
-        hostEngine.setSensitivity(val);
-      });
-
-      els.btnGoLive.addEventListener("click", async () => {
-        try {
-          els.btnGoLive.disabled = true;
-          els.btnGoLive.textContent = "Starting Broadcast...";
-          wakeLockManager.acquire().catch(() => {});
-          await hostEngine.startBroadcast(els.micDeviceSelect.value);
-          populateMicrophones();
-        } catch (err) {
-          els.btnGoLive.disabled = false;
-          els.btnGoLive.textContent = "GO LIVE NOW";
-          showGlobalFatalError(`Could not start broadcast: ${err.message || err}`);
-        }
-      });
-
-      els.btnStopLive.addEventListener("click", () => {
-        hostEngine.stopBroadcast();
-      });
-
-      els.btnHostRecord.addEventListener("click", () => {
-        if (hostRecorder.isRecording) {
-          hostRecorder.stop();
-        } else if (hostEngine.destNode && hostEngine.destNode.stream) {
-          hostRecorder.start(hostEngine.destNode.stream, hostEngine.roomCode);
-        }
-      });
-
-      els.btnMicBridge.addEventListener("click", () => {
-        hostEngine.openMicPermissionBridge();
-      });
-
-      els.sandboxPublicUrlInput.addEventListener("input", (e) => {
-        const val = e.target.value.trim();
-        if (!val) {
-          els.sandboxUrlWarning.classList.add("hidden");
-          return;
-        }
-        if (Utils.isValidPublicBaseUrl(val)) {
-          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val));
-          els.sandboxUrlWarning.classList.add("hidden");
-          if (hostEngine.isLive && hostEngine.roomCode) {
-            updateHostStageQrState(hostEngine.roomCode);
-          }
-        } else {
-          els.sandboxUrlWarning.textContent = "Enter a complete public HTTPS URL (sandbox or incomplete URLs cannot be used).";
-          els.sandboxUrlWarning.classList.remove("hidden");
-        }
-      });
-
-      els.btnCopyListenerLink.addEventListener("click", async () => {
-        const url = els.liveShareUrlText.textContent;
-        if (!url) return;
-        try {
-          await navigator.clipboard.writeText(url);
-          els.btnCopyListenerLink.textContent = "Copied!";
-          setTimeout(() => { els.btnCopyListenerLink.textContent = "Copy Listener Link"; }, 1800);
-        } catch (_) {}
-      });
-
-      els.btnOpenListenerPreview.addEventListener("click", () => {
-        const url = els.liveShareUrlText.textContent;
-        if (url) window.open(url, "_blank", "noopener");
-      });
-
-      // Listener Event Bindings
-      els.btnEnableListenerAudio.addEventListener("click", async () => {
-        await listenerEngine.unlockAudioContextAndPlayer(els.listenerAudioPlayer);
-        els.btnEnableListenerAudio.textContent = "LIVE AUDIO ENABLED";
-        els.btnEnableListenerAudio.style.animation = "none";
-        els.btnEnableListenerAudio.style.background = "linear-gradient(135deg, #10b981, #059669)";
-      });
-
-      els.btnListenerRecord.addEventListener("click", () => {
-        if (listenerRecorder.isRecording) {
-          listenerRecorder.stop();
-        } else {
-          const streamToRecord = activeListenerRecordStream || listenerEngine.remoteStream;
-          if (streamToRecord) {
-            listenerRecorder.start(streamToRecord, listenerEngine.roomCode);
-          }
-        }
-      });
-
-      els.listenerVolumeSlider.addEventListener("input", (e) => {
-        const pct = Number(e.target.value);
-        els.listenerVolumeVal.textContent = `${pct}%`;
-        els.listenerAudioPlayer.volume = pct / 100;
-        if (pct > 0 && els.listenerAudioPlayer.muted) {
-          els.listenerAudioPlayer.muted = false;
-          els.btnListenerMute.textContent = "Mute";
-        }
-      });
-
-      els.btnListenerMute.addEventListener("click", () => {
-        els.listenerAudioPlayer.muted = !els.listenerAudioPlayer.muted;
-        els.btnListenerMute.textContent = els.listenerAudioPlayer.muted ? "Unmute" : "Mute";
-      });
-
-      els.btnTestPhoneSpeaker.addEventListener("click", () => {
-        listenerEngine.playTestChime();
-      });
-
-      els.btnListenerReconnect.addEventListener("click", () => {
-        if (listenerEngine.roomCode) {
-          listenerEngine.joinRoom(listenerEngine.roomCode, els.listenerAudioPlayer);
-        }
-      });
-
-      els.btnListenerJoinRoom.addEventListener("click", () => {
-        const code = els.listenerRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-        if (code.length === 6) {
-          els.listenerManualJoin.classList.add("hidden");
-          els.listenerRoomLabel.textContent = `Room ${code} • Live Stream`;
-          listenerEngine.joinRoom(code, els.listenerAudioPlayer);
-        }
-      });
-
-      els.btnSwitchListenerMode.addEventListener("click", () => {
-        const code = hostEngine.roomCode || "";
-        window.location.hash = code ? `role=listener&room=${code}` : "role=listener";
-      });
-
-      // Strict Host-First vs. Listener-Only Router
-      function applyRoute() {
-        const route = Utils.parseStartupRoute();
-
-        if (route.role === "listener") {
-          wakeLockManager.release();
-          els.viewHost.classList.add("hidden");
-          els.btnSwitchListenerMode.classList.add("hidden");
-          els.viewListener.classList.remove("hidden");
-          els.headerSubtitle.textContent = "Listener-Only Audio Mode";
-          listenerVisualizer.clearCanvas();
-
-          if (route.room) {
-            els.listenerManualJoin.classList.add("hidden");
-            els.listenerRoomLabel.textContent = `Room ${route.room} • Live Broadcast`;
-            listenerEngine.joinRoom(route.room, els.listenerAudioPlayer);
-          } else {
-            els.listenerManualJoin.classList.remove("hidden");
-            els.listenerRoomLabel.textContent = "Enter the 6-character code from the speaker screen";
-            setGlobalStatus("", "Enter Room Code");
-          }
-        } else {
-          els.viewListener.classList.add("hidden");
-          els.viewHost.classList.remove("hidden");
-          els.btnSwitchListenerMode.classList.remove("hidden");
-          els.headerSubtitle.textContent = "Speaker Host Console";
-          hostVisualizer.clearCanvas();
-          populateMicrophones();
-
-          if (Utils.isInsecureContext()) {
-            els.hostInsecureNotice.classList.remove("hidden");
-          }
-          if (Utils.isEmbeddedFrame()) {
-            els.hostIframeMicNotice.classList.remove("hidden");
-            els.btnMicBridge.classList.remove("hidden");
-          }
-        }
-      }
-
-      window.addEventListener("beforeunload", (e) => {
-        wakeLockManager.release();
-        if (hostRecorder.isRecording || listenerRecorder.isRecording) {
-          e.preventDefault();
-          e.returnValue = "";
-        }
-      });
-
-      window.addEventListener("hashchange", applyRoute);
-      applyRoute();
-    })();
   </script>
 </body>
 </html>
