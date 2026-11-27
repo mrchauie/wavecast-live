@@ -550,6 +550,7 @@
       font-size: 0.84rem;
       margin-top: 12px;
       text-align: left;
+      word-break: break-word;
     }
 
     /* Listener-Only View */
@@ -640,6 +641,10 @@
         <div class="card-header">
           <h2 class="card-title">1. Microphone &amp; Broadcast Audio</h2>
           <span class="badge gate-closed" id="host-gate-badge">GATED (-46 dB)</span>
+        </div>
+
+        <div id="host-insecure-notice" class="notice-banner hidden">
+          This page is opened over an insecure URL (<code>http://</code> or <code>file://</code>). Browsers require <strong>HTTPS</strong> to access your microphone. Open your published <code>https://</code> link to broadcast.
         </div>
 
         <div id="host-iframe-mic-notice" class="notice-banner hidden">
@@ -744,7 +749,7 @@
             </p>
           </div>
 
-          <!-- Embedded Sandbox URL Prompt (Only shown if embedded without a valid public URL) -->
+          <!-- Embedded Sandbox URL Prompt -->
           <div id="qr-url-required-state" class="hidden" style="width:100%;">
             <div class="room-code-display" id="sandbox-room-code-badge">------</div>
             <h3 style="font-size:1rem; margin-bottom:6px;">Enter Your Published Page URL</h3>
@@ -797,7 +802,7 @@
         Connecting to broadcast room...
       </p>
 
-      <!-- Manual Room Entry (Shown only if opened without a room code) -->
+      <!-- Manual Room Entry -->
       <div id="listener-manual-join" class="hidden" style="margin-bottom:16px; text-align:left;">
         <label class="control-label" for="listener-room-input">Enter 6-Character Room Code</label>
         <div style="display:flex; gap:8px;">
@@ -870,6 +875,23 @@
     (function () {
       "use strict";
 
+      function showGlobalFatalError(msg) {
+        const box = document.getElementById("host-error-box");
+        if (box) {
+          box.textContent = msg;
+          box.classList.remove("hidden");
+        }
+      }
+
+      window.addEventListener("error", (e) => {
+        showGlobalFatalError(`Startup error: ${e.message || "Script error"}`);
+      });
+
+      window.addEventListener("unhandledrejection", (e) => {
+        const reason = e.reason && e.reason.message ? e.reason.message : String(e.reason || "Unexpected error");
+        showGlobalFatalError(`Broadcast error: ${reason}`);
+      });
+
       /* =========================================================================
        * 1. SAFE STORAGE & URL / ROUTING UTILITIES
        * ========================================================================= */
@@ -912,6 +934,15 @@
           } catch (_) {
             return true;
           }
+        },
+
+        isInsecureContext() {
+          if (window.isSecureContext === false) return true;
+          const proto = (window.location.protocol || "").toLowerCase();
+          const host = (window.location.hostname || "").toLowerCase();
+          if (proto === "file:") return true;
+          if (proto === "http:" && host !== "localhost" && host !== "127.0.0.1") return true;
+          return false;
         },
 
         isBlockedSandboxUrl(rawUrl) {
@@ -1065,6 +1096,14 @@
           if (!bytes || bytes < 1024) return `${bytes || 0} B`;
           if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
           return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        },
+
+        withTimeout(promise, ms, timeoutMessage) {
+          let timer;
+          const timeoutPromise = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+          });
+          return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
         }
       };
 
@@ -1073,7 +1112,7 @@
        * ========================================================================= */
       class BroadcastAudioRecorder {
         constructor(rolePrefix, callbacks) {
-          this.rolePrefix = rolePrefix; // "host" or "listener"
+          this.rolePrefix = rolePrefix;
           this.cb = callbacks;
           this.recorder = null;
           this.chunks = [];
@@ -1158,7 +1197,6 @@
             const filename = `wavecast-${this.rolePrefix}-${this.roomCode}-${Utils.formatTimestampForFilename()}.${ext}`;
             const durationSec = Math.max(1, Math.floor((Date.now() - this.startTime) / 1000));
 
-            // Attempt automatic download
             try {
               const a = document.createElement("a");
               a.href = this.activeObjectUrl;
@@ -1179,7 +1217,7 @@
             }
           };
 
-          this.recorder.start(1000); // Collect 1-second chunks for safety
+          this.recorder.start(1000);
           this.isRecording = true;
           this.startTime = Date.now();
 
@@ -1791,7 +1829,7 @@
               if (window.Peer) return resolve(window.Peer);
               if (idx >= cdns.length) {
                 this.loadPromise = null;
-                return reject(new Error("Unable to load WebRTC signaling library (PeerJS)."));
+                return reject(new Error("Unable to load WebRTC signaling library (PeerJS). Check internet connection."));
               }
               const script = document.createElement("script");
               script.src = cdns[idx++];
@@ -1811,12 +1849,13 @@
       };
 
       /* =========================================================================
-       * 7. HOST BROADCAST ENGINE (Gesture-Safe AudioContext + Chromium Pull Fix)
+       * 7. HOST BROADCAST ENGINE (Resilient Startup + Chromium Pull Fix)
        * ========================================================================= */
       class HostBroadcastEngine {
         constructor(callbacks) {
           this.cb = callbacks;
           this.isLive = false;
+          this.isStarting = false;
           this.roomCode = "";
           this.audioCtx = null;
           this.rawStream = null;
@@ -1841,8 +1880,11 @@
         }
 
         ensureAudioContextSync() {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) {
+            throw new Error("Web Audio API is not supported in this browser.");
+          }
           if (!this.audioCtx || this.audioCtx.state === "closed") {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
             this.audioCtx = new AudioCtx();
           }
           if (this.audioCtx.state === "suspended") {
@@ -1914,38 +1956,42 @@
         setupMicBridgeReceiver() {
           window.addEventListener("message", async (event) => {
             if (!event.data || event.data.type !== "WAVECAST_BRIDGE_PCM") return;
-            this.ensureAudioContextSync();
-            if (this.audioCtx.state === "suspended") {
-              await this.audioCtx.resume();
-            }
-            const pcm = event.data.pcm;
-            const sr = event.data.sampleRate || this.audioCtx.sampleRate;
-            if (!pcm || !pcm.length) return;
+            try {
+              this.ensureAudioContextSync();
+              if (this.audioCtx.state === "suspended") {
+                await this.audioCtx.resume();
+              }
+              const pcm = event.data.pcm;
+              const sr = event.data.sampleRate || this.audioCtx.sampleRate;
+              if (!pcm || !pcm.length) return;
 
-            const buf = this.audioCtx.createBuffer(1, pcm.length, sr);
-            buf.copyToChannel(pcm, 0);
-            const bufSrc = this.audioCtx.createBufferSource();
-            bufSrc.buffer = buf;
-            bufSrc.connect(this.hpfNode);
+              const buf = this.audioCtx.createBuffer(1, pcm.length, sr);
+              buf.copyToChannel(pcm, 0);
+              const bufSrc = this.audioCtx.createBufferSource();
+              bufSrc.buffer = buf;
+              bufSrc.connect(this.hpfNode);
 
-            const now = this.audioCtx.currentTime;
-            if (this.bridgeNextPlayTime < now || this.bridgeNextPlayTime > now + 0.25) {
-              this.bridgeNextPlayTime = now + 0.02;
-            }
-            bufSrc.start(this.bridgeNextPlayTime);
-            this.bridgeNextPlayTime += buf.duration;
+              const now = this.audioCtx.currentTime;
+              if (this.bridgeNextPlayTime < now || this.bridgeNextPlayTime > now + 0.25) {
+                this.bridgeNextPlayTime = now + 0.02;
+              }
+              bufSrc.start(this.bridgeNextPlayTime);
+              this.bridgeNextPlayTime += buf.duration;
 
-            if (this.cb.onMicStatusChange) {
-              this.cb.onMicStatusChange("Mic: Bridge Active");
-            }
-            if (this.cb.onAnalyserReady) {
-              this.cb.onAnalyserReady(this.analyserNode);
-            }
+              if (this.cb.onMicStatusChange) {
+                this.cb.onMicStatusChange("Mic: Bridge Active");
+              }
+              if (this.cb.onAnalyserReady) {
+                this.cb.onAnalyserReady(this.analyserNode);
+              }
+            } catch (_) {}
           });
         }
 
         openMicPermissionBridge() {
-          this.ensureAudioContextSync();
+          try {
+            this.ensureAudioContextSync();
+          } catch (_) {}
           const html = this.buildMicBridgePopupHtml();
           const blob = new Blob([html], { type: "text/html" });
           const url = URL.createObjectURL(blob);
@@ -2024,7 +2070,7 @@
           }
 
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Browser mediaDevices API unavailable in this context.");
+            throw new Error("Microphone API unavailable (ensure page is opened over HTTPS, not HTTP or file://).");
           }
 
           const primaryConstraints = {
@@ -2037,9 +2083,17 @@
           };
 
           try {
-            this.rawStream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
+            this.rawStream = await Utils.withTimeout(
+              navigator.mediaDevices.getUserMedia(primaryConstraints),
+              10000,
+              "Microphone permission timed out after 10s. Check browser mic prompt or Bluetooth headset."
+            );
           } catch (_) {
-            this.rawStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            this.rawStream = await Utils.withTimeout(
+              navigator.mediaDevices.getUserMedia({ audio: true }),
+              10000,
+              "Microphone permission timed out after 10s. Check browser mic prompt or permissions."
+            );
           }
 
           const track = this.rawStream.getAudioTracks()[0];
@@ -2071,84 +2125,95 @@
         }
 
         async startBroadcast(deviceId = "") {
-          if (this.isLive) return;
-
-          this.ensureAudioContextSync();
-
-          this.roomCode = Utils.generateRoomCode();
-          this.isLive = true;
-
-          if (this.cb.onLiveStarted) {
-            this.cb.onLiveStarted(this.roomCode, this.destNode ? this.destNode.stream : null);
-          }
-
-          this.startTime = Date.now();
-          this.timerInterval = setInterval(() => {
-            const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
-            if (this.cb.onTimerTick) this.cb.onTimerTick(Utils.formatDuration(elapsed));
-          }, 1000);
+          if (this.isLive || this.isStarting) return;
+          this.isStarting = true;
 
           try {
-            await this.attachMicrophoneStream(deviceId);
-          } catch (micErr) {
-            if (this.cb.onMicStatusChange) {
-              this.cb.onMicStatusChange("Mic: Blocked / Bridge Needed");
-            }
-            if (this.cb.onError) {
-              this.cb.onError(`Microphone capture warning: ${micErr.message}. Click "Open Top-Level Mic Permission Bridge" below.`);
-            }
-          }
+            this.ensureAudioContextSync();
 
-          try {
-            const PeerClass = await PeerLoader.ensureLoaded();
-            const hostPeerId = `wavecast-live-room-${this.roomCode}`;
-            this.peer = new PeerClass(hostPeerId, {
-              debug: 0,
-              config: {
-                iceServers: [
-                  { urls: "stun:stun.l.google.com:19302" },
-                  { urls: "stun:stun1.l.google.com:19302" }
-                ]
+            this.roomCode = Utils.generateRoomCode();
+            this.isLive = true;
+
+            if (this.cb.onLiveStarted) {
+              this.cb.onLiveStarted(this.roomCode, this.destNode ? this.destNode.stream : null);
+            }
+
+            this.startTime = Date.now();
+            if (this.timerInterval) clearInterval(this.timerInterval);
+            this.timerInterval = setInterval(() => {
+              const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+              if (this.cb.onTimerTick) this.cb.onTimerTick(Utils.formatDuration(elapsed));
+            }, 1000);
+
+            try {
+              await this.attachMicrophoneStream(deviceId);
+            } catch (micErr) {
+              if (this.cb.onMicStatusChange) {
+                this.cb.onMicStatusChange("Mic: Blocked / Bridge Needed");
               }
-            });
+              if (this.cb.onError) {
+                this.cb.onError(`Microphone capture warning: ${micErr.message}`);
+              }
+            }
 
-            this.peer.on("open", () => {
-              if (this.cb.onSignalingReady) this.cb.onSignalingReady(this.roomCode);
-            });
-
-            this.peer.on("connection", (conn) => {
-              conn.on("data", (msg) => {
-                if (msg && msg.type === "HELLO_LISTENER" && this.destNode) {
-                  const call = this.peer.call(conn.peer, this.destNode.stream);
-                  if (call) {
-                    this.activeCalls.set(conn.peer, call);
-                    this.updateListenerCount();
-                    call.on("close", () => {
-                      this.activeCalls.delete(conn.peer);
-                      this.updateListenerCount();
-                    });
-                    call.on("error", () => {
-                      this.activeCalls.delete(conn.peer);
-                      this.updateListenerCount();
-                    });
-                  }
+            try {
+              const PeerClass = await PeerLoader.ensureLoaded();
+              const hostPeerId = `wavecast-live-room-${this.roomCode}`;
+              this.peer = new PeerClass(hostPeerId, {
+                debug: 0,
+                config: {
+                  iceServers: [
+                    { urls: "stun:stun.l.google.com:19302" },
+                    { urls: "stun:stun1.l.google.com:19302" }
+                  ]
                 }
               });
-              conn.on("close", () => {
-                this.activeCalls.delete(conn.peer);
-                this.updateListenerCount();
-              });
-            });
 
-            this.peer.on("error", (err) => {
+              this.peer.on("open", () => {
+                if (this.cb.onSignalingReady) this.cb.onSignalingReady(this.roomCode);
+              });
+
+              this.peer.on("connection", (conn) => {
+                conn.on("data", (msg) => {
+                  if (msg && msg.type === "HELLO_LISTENER" && this.destNode) {
+                    const call = this.peer.call(conn.peer, this.destNode.stream);
+                    if (call) {
+                      this.activeCalls.set(conn.peer, call);
+                      this.updateListenerCount();
+                      call.on("close", () => {
+                        this.activeCalls.delete(conn.peer);
+                        this.updateListenerCount();
+                      });
+                      call.on("error", () => {
+                        this.activeCalls.delete(conn.peer);
+                        this.updateListenerCount();
+                      });
+                    }
+                  }
+                });
+                conn.on("close", () => {
+                  this.activeCalls.delete(conn.peer);
+                  this.updateListenerCount();
+                });
+              });
+
+              this.peer.on("error", (err) => {
+                if (this.cb.onError) {
+                  this.cb.onError(`Broadcast network notice: ${err.type || err.message}`);
+                }
+              });
+            } catch (netErr) {
               if (this.cb.onError) {
-                this.cb.onError(`Broadcast network notice: ${err.type || err.message}`);
+                this.cb.onError(netErr.message);
               }
-            });
-          } catch (netErr) {
-            if (this.cb.onError) {
-              this.cb.onError(netErr.message);
             }
+          } catch (fatalErr) {
+            this.isLive = false;
+            if (this.cb.onError) {
+              this.cb.onError(`Could not start broadcast: ${fatalErr.message}`);
+            }
+          } finally {
+            this.isStarting = false;
           }
         }
 
@@ -2164,6 +2229,7 @@
           }
 
           this.isLive = false;
+          this.isStarting = false;
           if (this.timerInterval) {
             clearInterval(this.timerInterval);
             this.timerInterval = null;
@@ -2240,7 +2306,6 @@
           }
           if (!this.recordDestNode) {
             this.recordDestNode = this.audioCtx.createMediaStreamDestination();
-            // Subtle keepalive on recording bus so recorder stays valid even during reconnects
             const osc = this.audioCtx.createOscillator();
             const g = this.audioCtx.createGain();
             osc.frequency.value = 20;
@@ -2326,7 +2391,7 @@
 
             this.peer.on("call", (call) => {
               this.activeCall = call;
-              call.answer(); // recvonly answer
+              call.answer();
 
               call.on("stream", async (stream) => {
                 this.isConnected = true;
@@ -2433,6 +2498,7 @@
         globalStatusText: document.getElementById("global-status-text"),
 
         // Host elements
+        hostInsecureNotice: document.getElementById("host-insecure-notice"),
         hostIframeMicNotice: document.getElementById("host-iframe-mic-notice"),
         hostGateBadge: document.getElementById("host-gate-badge"),
         hostMicStateTag: document.getElementById("host-mic-state-tag"),
@@ -2510,7 +2576,6 @@
         els.hostWakeLockTag.classList.toggle("wake-active", isActive);
       });
 
-      // Host Audio Recorder
       const hostRecorder = new BroadcastAudioRecorder("host", {
         onRecordingStarted() {
           els.btnHostRecord.classList.add("recording-active");
@@ -2535,7 +2600,6 @@
         }
       });
 
-      // Listener Audio Recorder
       let activeListenerRecordStream = null;
       const listenerRecorder = new BroadcastAudioRecorder("listener", {
         onRecordingStarted() {
@@ -2606,6 +2670,8 @@
       const hostEngine = new HostBroadcastEngine({
         onLiveStarted(roomCode) {
           els.btnGoLive.classList.add("hidden");
+          els.btnGoLive.disabled = false;
+          els.btnGoLive.textContent = "GO LIVE NOW";
           els.btnStopLive.classList.remove("hidden");
           els.hostErrorBox.classList.add("hidden");
           els.btnHostRecord.disabled = false;
@@ -2642,6 +2708,8 @@
           els.hostListenerCount.textContent = String(count);
         },
         onError(msg) {
+          els.btnGoLive.disabled = false;
+          els.btnGoLive.textContent = "GO LIVE NOW";
           els.hostErrorBox.textContent = msg;
           els.hostErrorBox.classList.remove("hidden");
           els.btnMicBridge.classList.remove("hidden");
@@ -2656,6 +2724,8 @@
           hostVisualizer.stop();
           els.btnStopLive.classList.add("hidden");
           els.btnGoLive.classList.remove("hidden");
+          els.btnGoLive.disabled = false;
+          els.btnGoLive.textContent = "GO LIVE NOW";
           els.btnHostRecord.disabled = true;
           els.hostRecStatus.textContent = "Ready (Go Live to record)";
           els.hostTimer.textContent = "00:00";
@@ -2726,9 +2796,17 @@
       });
 
       els.btnGoLive.addEventListener("click", async () => {
-        wakeLockManager.acquire();
-        await hostEngine.startBroadcast(els.micDeviceSelect.value);
-        populateMicrophones();
+        try {
+          els.btnGoLive.disabled = true;
+          els.btnGoLive.textContent = "Starting Broadcast...";
+          wakeLockManager.acquire().catch(() => {});
+          await hostEngine.startBroadcast(els.micDeviceSelect.value);
+          populateMicrophones();
+        } catch (err) {
+          els.btnGoLive.disabled = false;
+          els.btnGoLive.textContent = "GO LIVE NOW";
+          showGlobalFatalError(`Could not start broadcast: ${err.message || err}`);
+        }
       });
 
       els.btnStopLive.addEventListener("click", () => {
@@ -2754,4 +2832,140 @@
           return;
         }
         if (Utils.isValidPublicBaseUrl(val)) {
-          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val
+          SafeStorage.set("wavecast_actual_base_url", Utils.stripHash(val));
+          els.sandboxUrlWarning.classList.add("hidden");
+          if (hostEngine.isLive && hostEngine.roomCode) {
+            updateHostStageQrState(hostEngine.roomCode);
+          }
+        } else {
+          els.sandboxUrlWarning.textContent = "Enter a complete public HTTPS URL (sandbox or incomplete URLs cannot be used).";
+          els.sandboxUrlWarning.classList.remove("hidden");
+        }
+      });
+
+      els.btnCopyListenerLink.addEventListener("click", async () => {
+        const url = els.liveShareUrlText.textContent;
+        if (!url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+          els.btnCopyListenerLink.textContent = "Copied!";
+          setTimeout(() => { els.btnCopyListenerLink.textContent = "Copy Listener Link"; }, 1800);
+        } catch (_) {}
+      });
+
+      els.btnOpenListenerPreview.addEventListener("click", () => {
+        const url = els.liveShareUrlText.textContent;
+        if (url) window.open(url, "_blank", "noopener");
+      });
+
+      // Listener Event Bindings
+      els.btnEnableListenerAudio.addEventListener("click", async () => {
+        await listenerEngine.unlockAudioContextAndPlayer(els.listenerAudioPlayer);
+        els.btnEnableListenerAudio.textContent = "LIVE AUDIO ENABLED";
+        els.btnEnableListenerAudio.style.animation = "none";
+        els.btnEnableListenerAudio.style.background = "linear-gradient(135deg, #10b981, #059669)";
+      });
+
+      els.btnListenerRecord.addEventListener("click", () => {
+        if (listenerRecorder.isRecording) {
+          listenerRecorder.stop();
+        } else {
+          const streamToRecord = activeListenerRecordStream || listenerEngine.remoteStream;
+          if (streamToRecord) {
+            listenerRecorder.start(streamToRecord, listenerEngine.roomCode);
+          }
+        }
+      });
+
+      els.listenerVolumeSlider.addEventListener("input", (e) => {
+        const pct = Number(e.target.value);
+        els.listenerVolumeVal.textContent = `${pct}%`;
+        els.listenerAudioPlayer.volume = pct / 100;
+        if (pct > 0 && els.listenerAudioPlayer.muted) {
+          els.listenerAudioPlayer.muted = false;
+          els.btnListenerMute.textContent = "Mute";
+        }
+      });
+
+      els.btnListenerMute.addEventListener("click", () => {
+        els.listenerAudioPlayer.muted = !els.listenerAudioPlayer.muted;
+        els.btnListenerMute.textContent = els.listenerAudioPlayer.muted ? "Unmute" : "Mute";
+      });
+
+      els.btnTestPhoneSpeaker.addEventListener("click", () => {
+        listenerEngine.playTestChime();
+      });
+
+      els.btnListenerReconnect.addEventListener("click", () => {
+        if (listenerEngine.roomCode) {
+          listenerEngine.joinRoom(listenerEngine.roomCode, els.listenerAudioPlayer);
+        }
+      });
+
+      els.btnListenerJoinRoom.addEventListener("click", () => {
+        const code = els.listenerRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (code.length === 6) {
+          els.listenerManualJoin.classList.add("hidden");
+          els.listenerRoomLabel.textContent = `Room ${code} • Live Stream`;
+          listenerEngine.joinRoom(code, els.listenerAudioPlayer);
+        }
+      });
+
+      els.btnSwitchListenerMode.addEventListener("click", () => {
+        const code = hostEngine.roomCode || "";
+        window.location.hash = code ? `role=listener&room=${code}` : "role=listener";
+      });
+
+      // Strict Host-First vs. Listener-Only Router
+      function applyRoute() {
+        const route = Utils.parseStartupRoute();
+
+        if (route.role === "listener") {
+          wakeLockManager.release();
+          els.viewHost.classList.add("hidden");
+          els.btnSwitchListenerMode.classList.add("hidden");
+          els.viewListener.classList.remove("hidden");
+          els.headerSubtitle.textContent = "Listener-Only Audio Mode";
+          listenerVisualizer.clearCanvas();
+
+          if (route.room) {
+            els.listenerManualJoin.classList.add("hidden");
+            els.listenerRoomLabel.textContent = `Room ${route.room} • Live Broadcast`;
+            listenerEngine.joinRoom(route.room, els.listenerAudioPlayer);
+          } else {
+            els.listenerManualJoin.classList.remove("hidden");
+            els.listenerRoomLabel.textContent = "Enter the 6-character code from the speaker screen";
+            setGlobalStatus("", "Enter Room Code");
+          }
+        } else {
+          els.viewListener.classList.add("hidden");
+          els.viewHost.classList.remove("hidden");
+          els.btnSwitchListenerMode.classList.remove("hidden");
+          els.headerSubtitle.textContent = "Speaker Host Console";
+          hostVisualizer.clearCanvas();
+          populateMicrophones();
+
+          if (Utils.isInsecureContext()) {
+            els.hostInsecureNotice.classList.remove("hidden");
+          }
+          if (Utils.isEmbeddedFrame()) {
+            els.hostIframeMicNotice.classList.remove("hidden");
+            els.btnMicBridge.classList.remove("hidden");
+          }
+        }
+      }
+
+      window.addEventListener("beforeunload", (e) => {
+        wakeLockManager.release();
+        if (hostRecorder.isRecording || listenerRecorder.isRecording) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+
+      window.addEventListener("hashchange", applyRoute);
+      applyRoute();
+    })();
+  </script>
+</body>
+</html>
