@@ -2,6 +2,1114 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WaveCast Live — Room TJCHK</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      /* Brand Palette */
+      --pantone-314c: #0079a7;
+      --pantone-288c: #002d72;
+      --brand-cerulean: #007da4;
+      --brand-slate: #354a5e;
+      --reversed-white: #ffffff;
+
+      /* UI Surface & Functional Tokens */
+      --bg-canvas: #0b1829;
+      --surface-card: #132438;
+      --surface-inset: #0e1d2f;
+      --surface-locked: #0a1523;
+      --border-subtle: #354a5e;
+      --text-primary: #ffffff;
+      --text-muted: #c4d3e0;
+      --accent-primary: #007da4;
+      --accent-hover: #0079a7;
+      --status-live: #dc2626;
+      --status-ok: #16a34a;
+      --status-warn: #d97706;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, var(--pantone-288c) 0%, var(--bg-canvas) 62%);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 540px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Colored Brand Banner with Reversed White (#FFFFFF) Logo Container */
+    .brand-banner {
+      background: linear-gradient(135deg, var(--pantone-288c) 0%, var(--brand-slate) 58%, var(--brand-cerulean) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 16px;
+      padding: 14px 18px;
+      color: var(--reversed-white);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 10px 24px rgba(0, 18, 46, 0.35);
+    }
+
+    .brand-logo-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-logo-wrap {
+      background: var(--reversed-white);
+      padding: 6px 10px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(0, 18, 46, 0.25);
+    }
+
+    .brand-logo-wrap img {
+      height: 36px;
+      width: auto;
+      max-width: 150px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .brand-logo-fallback {
+      color: var(--pantone-288c);
+      font-weight: 800;
+      font-size: 0.95rem;
+      letter-spacing: 0.05em;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 1.12rem;
+      font-weight: 700;
+      color: var(--reversed-white);
+      letter-spacing: 0.02em;
+    }
+
+    .brand-subtitle {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      color: rgba(255, 255, 255, 0.9);
+    }
+
+    .room-pill {
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      color: var(--reversed-white);
+      font-weight: 700;
+      font-size: 0.8rem;
+      padding: 6px 12px;
+      border-radius: 999px;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 8px 20px rgba(0, 15, 38, 0.28);
+    }
+
+    h1, h2, h3 {
+      margin: 0 0 8px;
+      color: var(--reversed-white);
+    }
+
+    h1 {
+      font-size: 1.3rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .sub {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      margin: 0 0 14px;
+    }
+
+    .hidden { display: none !important; }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .badge {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-inset);
+      border: 1px solid var(--brand-slate);
+      color: var(--text-muted);
+    }
+
+    .badge.live {
+      background: var(--status-live);
+      border-color: var(--reversed-white);
+      color: var(--reversed-white);
+    }
+
+    .badge.ok {
+      background: var(--pantone-314c);
+      border-color: rgba(255, 255, 255, 0.5);
+      color: var(--reversed-white);
+    }
+
+    .badge.warn {
+      background: var(--status-warn);
+      border-color: rgba(255, 255, 255, 0.45);
+      color: var(--reversed-white);
+    }
+
+    .room-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .unlock-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      color: var(--reversed-white);
+      font-size: 0.84rem;
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .row > * { flex: 1; }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--brand-cerulean);
+      background: var(--surface-inset);
+      color: var(--reversed-white);
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    input[type="text"][readonly] {
+      background: var(--surface-locked);
+      border-color: var(--brand-slate);
+      color: var(--text-muted);
+      cursor: not-allowed;
+    }
+
+    input[type="text"]:not([readonly]):focus {
+      outline: 2px solid var(--brand-cerulean);
+      border-color: var(--reversed-white);
+    }
+
+    button {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      font-size: 0.96rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, transform 0.05s;
+    }
+
+    button:active { transform: scale(0.99); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--brand-cerulean);
+      border-color: rgba(255, 255, 255, 0.25);
+      color: var(--reversed-white);
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--pantone-314c); }
+
+    .btn-ok {
+      background: var(--pantone-314c);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: var(--reversed-white);
+    }
+    .btn-ok:hover:not(:disabled) { background: var(--brand-cerulean); }
+
+    .btn-live {
+      background: var(--status-live);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: var(--reversed-white);
+    }
+
+    .btn-warn {
+      background: var(--pantone-288c);
+      border-color: var(--brand-cerulean);
+      color: var(--reversed-white);
+    }
+
+    .btn-ghost {
+      background: var(--surface-inset);
+      color: var(--reversed-white);
+      border: 1px solid var(--brand-slate);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      border-color: var(--brand-cerulean);
+      background: var(--brand-slate);
+    }
+
+    .meter-wrap {
+      height: 14px;
+      background: var(--surface-inset);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--brand-slate);
+      margin: 12px 0;
+    }
+
+    .meter-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--pantone-288c), var(--pantone-314c), var(--brand-cerulean), var(--reversed-white));
+      transition: width 60ms linear;
+    }
+
+    .qr-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+    }
+
+    #qr-box {
+      background: var(--reversed-white);
+      padding: 16px;
+      border-radius: 14px;
+      border: 3px solid var(--brand-cerulean);
+      display: inline-block;
+    }
+
+    .url-box {
+      width: 100%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      background: var(--surface-inset);
+      padding: 10px;
+      border-radius: 8px;
+      word-break: break-all;
+      border: 1px solid var(--brand-slate);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      margin-top: 12px;
+    }
+
+    input[type="checkbox"] {
+      accent-color: var(--brand-cerulean);
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+    }
+
+    /* Clean print layout for permanent wall/table QR poster */
+    @media print {
+      body {
+        background: var(--reversed-white);
+        color: var(--pantone-288c);
+        padding: 0;
+      }
+      .no-print { display: none !important; }
+      .brand-banner {
+        background: var(--pantone-288c) !important;
+        color: var(--reversed-white) !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        box-shadow: none;
+      }
+      .card {
+        border: 2px solid var(--brand-slate);
+        background: var(--reversed-white);
+        color: var(--pantone-288c);
+        box-shadow: none;
+      }
+      #print-title, .sub, strong {
+        color: var(--pantone-288c) !important;
+      }
+      .url-box {
+        color: var(--brand-slate);
+        background: #f4f8fb;
+        border-color: var(--brand-slate);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+
+    <!-- Brand Header with Reversed White (#FFFFFF) Logo Container on Pantone 288 C / 314 C -->
+    <header class="brand-banner">
+      <div class="brand-logo-group">
+        <div class="brand-logo-wrap">
+          <img
+            src="https://tjcorguploads.s3.amazonaws.com/tjcorg/wp-content/uploads/2026/09/tjc_logo_english_color_72dpi.png"
+            alt="TJC Logo"
+            onerror="this.replaceWith(Object.assign(document.createElement('span'), { className: 'brand-logo-fallback', textContent: 'TJCHK' }))"
+          />
+        </div>
+        <div>
+          <p class="brand-title">WaveCast Live</p>
+          <p class="brand-subtitle">One-Way Audio Broadcast</p>
+        </div>
+      </div>
+      <span id="header-room-pill" class="room-pill">ROOM: TJCHK</span>
+    </header>
+
+    <!-- ==================== BROADCASTER VIEW ==================== -->
+    <section id="view-broadcaster" class="hidden">
+      <div class="card no-print">
+        <h1>
+          <span>Broadcaster Station</span>
+          <span id="host-live-badge" class="badge">OFFLINE</span>
+        </h1>
+        <p class="sub">Fixed-location audio transmitter. Keep this screen visible while live.</p>
+
+        <div class="badges">
+          <span id="badge-listeners" class="badge">Listeners: 0</span>
+          <span id="badge-wakelock" class="badge">Wake Lock: Off</span>
+          <span id="badge-mic" class="badge">Mic: Idle</span>
+        </div>
+
+        <div class="room-label-row">
+          <label for="room-id-input">Permanent Room ID</label>
+          <label class="unlock-check" for="chk-unlock-room">
+            <input id="chk-unlock-room" type="checkbox" />
+            Unlock to edit
+          </label>
+        </div>
+
+        <div class="row" style="margin-bottom:12px;">
+          <input
+            id="room-id-input"
+            type="text"
+            value="TJCHK"
+            maxlength="24"
+            autocomplete="off"
+            readonly
+          />
+          <button
+            id="btn-apply-room"
+            class="btn-ghost"
+            style="flex:0 0 auto;width:auto;"
+            disabled
+          >
+            Update QR
+          </button>
+        </div>
+
+        <div class="meter-wrap" aria-label="Microphone level">
+          <div id="host-meter" class="meter-bar"></div>
+        </div>
+
+        <div class="row">
+          <button id="btn-go-live" class="btn-ok">GO LIVE NOW</button>
+          <button id="btn-end-live" class="btn-live hidden">END BROADCAST</button>
+        </div>
+
+        <div class="row" style="margin-top:10px;">
+          <button id="btn-mute" class="btn-warn hidden">MUTE MIC (HANDOFF)</button>
+        </div>
+
+        <div class="toggle-row">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="chk-noise-gate" type="checkbox" checked />
+            Noise Gate (-46 dB) + 100 Hz High-Pass
+          </label>
+          <span id="host-status-msg"></span>
+        </div>
+      </div>
+
+      <!-- Permanent QR Code Card (also prints cleanly as a poster) -->
+      <div class="card qr-panel" style="margin-top:16px;">
+        <h2 id="print-title">Scan to Listen Live</h2>
+        <p class="sub" style="margin-bottom:4px;">
+          Permanent listener link for Room <strong id="qr-room-label">TJCHK</strong>
+        </p>
+        <div id="qr-box"></div>
+        <div id="listener-url-text" class="url-box"></div>
+        <div class="row no-print" style="width:100%;">
+          <button id="btn-copy-link" class="btn-ghost">Copy Link</button>
+          <button id="btn-print-qr" class="btn-primary">Print QR Poster</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== LISTENER VIEW ==================== -->
+    <section id="view-listener" class="hidden">
+      <div class="card">
+        <h1>
+          <span>Live Listener</span>
+          <span id="listener-badge" class="badge">CONNECTING</span>
+        </h1>
+        <p class="sub">
+          One-way live audio — Room <strong id="listener-room-label">TJCHK</strong>
+        </p>
+
+        <div class="meter-wrap" aria-label="Incoming audio level">
+          <div id="listener-meter" class="meter-bar"></div>
+        </div>
+
+        <p id="listener-status-text" class="sub">Waiting for broadcaster station…</p>
+
+        <button id="btn-enable-audio" class="btn-primary" style="margin-bottom:10px;">
+          TAP TO ENABLE LIVE AUDIO
+        </button>
+
+        <div class="row">
+          <button id="btn-record" class="btn-ghost" disabled>Record Live Stream</button>
+          <button id="btn-reconnect" class="btn-ghost">Reconnect</button>
+        </div>
+
+        <audio id="remote-audio" playsinline autoplay></audio>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // CONFIGURATION — Permanent Room ID hardcoded to TJCHK
+    // =========================================================================
+    const CONFIG = {
+      FIXED_ROOM_ID: 'TJCHK',             // Permanent Room ID
+      PEER_PREFIX: 'wavecast-live-room-', // Shared PeerJS namespace prefix
+      PUBLIC_BASE_URL: '',                // Leave '' for GitHub Pages; or set exact HTTPS URL
+      HIGHPASS_HZ: 100,                   // Cuts low-frequency room rumble
+      INPUT_GAIN: 0.45,                   // 45% gain to prevent clipping
+      NOISE_GATE_DB: -46                  // Gate threshold in dBFS
+    };
+
+    // =========================================================================
+    // HELPERS & ROUTING
+    // =========================================================================
+    function sanitizeRoomId(raw) {
+      const cleaned = (raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      return cleaned || CONFIG.FIXED_ROOM_ID;
+    }
+
+    function parseHash() {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      return {
+        role: params.get('role') || 'broadcaster',
+        room: sanitizeRoomId(params.get('room') || CONFIG.FIXED_ROOM_ID)
+      };
+    }
+
+    function buildListenerUrl(roomId) {
+      const base = CONFIG.PUBLIC_BASE_URL
+        ? CONFIG.PUBLIC_BASE_URL.replace(/#.*$/, '')
+        : window.location.href.split('#')[0];
+      return `${base}#role=listener&room=${encodeURIComponent(roomId)}`;
+    }
+
+    // =========================================================================
+    // SCREEN WAKE LOCK CONTROLLER (Auto-reacquires on visibilitychange)
+    // =========================================================================
+    const wakeLockManager = (() => {
+      let sentinel = null;
+      let shouldHold = false;
+      const badge = document.getElementById('badge-wakelock');
+
+      function setBadge(text, cls = '') {
+        if (!badge) return;
+        badge.textContent = text;
+        badge.className = `badge ${cls}`.trim();
+      }
+
+      async function request() {
+        shouldHold = true;
+        if (!('wakeLock' in navigator)) {
+          setBadge('Wake Lock: Unsupported (disable OS sleep)', 'warn');
+          return false;
+        }
+        try {
+          if (sentinel) return true;
+          sentinel = await navigator.wakeLock.request('screen');
+          setBadge('Wake Lock: Active', 'ok');
+          sentinel.addEventListener('release', () => {
+            sentinel = null;
+            if (shouldHold) {
+              setBadge('Wake Lock: Paused (re-acquiring…)', 'warn');
+            } else {
+              setBadge('Wake Lock: Off');
+            }
+          });
+          return true;
+        } catch (err) {
+          setBadge('Wake Lock: Blocked (keep OS sleep off)', 'warn');
+          return false;
+        }
+      }
+
+      async function release() {
+        shouldHold = false;
+        if (sentinel) {
+          try { await sentinel.release(); } catch (_) {}
+          sentinel = null;
+        }
+        setBadge('Wake Lock: Off');
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && shouldHold && !sentinel) {
+          request();
+        }
+      });
+
+      return { request, release };
+    })();
+
+    // =========================================================================
+    // BROADCASTER MODE
+    // =========================================================================
+    function initBroadcaster(initialRoomId) {
+      document.getElementById('view-broadcaster').classList.remove('hidden');
+
+      const headerRoomPill = document.getElementById('header-room-pill');
+      const chkUnlockRoom = document.getElementById('chk-unlock-room');
+      const roomInput = document.getElementById('room-id-input');
+      const btnApplyRoom = document.getElementById('btn-apply-room');
+      const qrBox = document.getElementById('qr-box');
+      const qrRoomLabel = document.getElementById('qr-room-label');
+      const urlText = document.getElementById('listener-url-text');
+      const btnCopyLink = document.getElementById('btn-copy-link');
+      const btnPrintQr = document.getElementById('btn-print-qr');
+
+      const btnGoLive = document.getElementById('btn-go-live');
+      const btnEndLive = document.getElementById('btn-end-live');
+      const btnMute = document.getElementById('btn-mute');
+      const chkNoiseGate = document.getElementById('chk-noise-gate');
+      const liveBadge = document.getElementById('host-live-badge');
+      const listenersBadge = document.getElementById('badge-listeners');
+      const micBadge = document.getElementById('badge-mic');
+      const statusMsg = document.getElementById('host-status-msg');
+      const meterBar = document.getElementById('host-meter');
+
+      let currentRoomId = sanitizeRoomId(initialRoomId);
+      let peer = null;
+      let retryPeerTimer = null;
+      let rawMicStream = null;
+      let audioCtx = null;
+      let broadcastStream = null;
+      let muteGainNode = null;
+      let isLive = false;
+      let isMuted = false;
+      let rafId = null;
+
+      const listeners = new Map();
+
+      function setRoomLockState(unlocked) {
+        const allowEdit = Boolean(unlocked) && !isLive;
+        chkUnlockRoom.checked = allowEdit;
+        roomInput.readOnly = !allowEdit;
+        btnApplyRoom.disabled = !allowEdit;
+        if (allowEdit) {
+          roomInput.focus();
+          roomInput.select();
+        }
+      }
+
+      function renderPermanentQr(roomId) {
+        currentRoomId = sanitizeRoomId(roomId);
+        roomInput.value = currentRoomId;
+        qrRoomLabel.textContent = currentRoomId;
+        headerRoomPill.textContent = `ROOM: ${currentRoomId}`;
+
+        const shareUrl = buildListenerUrl(currentRoomId);
+        urlText.textContent = shareUrl;
+        qrBox.innerHTML = '';
+        new QRCode(qrBox, {
+          text: shareUrl,
+          width: 220,
+          height: 220,
+          colorDark: '#002d72',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      }
+
+      function updateListenerCount() {
+        listenersBadge.textContent = `Listeners: ${listeners.size}`;
+      }
+
+      function notifyAllListeners(payload) {
+        for (const entry of listeners.values()) {
+          if (entry.conn && entry.conn.open) {
+            entry.conn.send(payload);
+          }
+        }
+      }
+
+      async function buildAudioPipeline() {
+        rawMicStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+        const source = audioCtx.createMediaStreamSource(rawMicStream);
+
+        const highpass = audioCtx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = CONFIG.HIGHPASS_HZ;
+
+        const inputGain = audioCtx.createGain();
+        inputGain.gain.value = CONFIG.INPUT_GAIN;
+
+        const gateGain = audioCtx.createGain();
+        gateGain.gain.value = 1.0;
+
+        muteGainNode = audioCtx.createGain();
+        muteGainNode.gain.value = 1.0;
+
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+
+        const dest = audioCtx.createMediaStreamDestination();
+
+        source.connect(highpass);
+        highpass.connect(inputGain);
+        inputGain.connect(analyser);
+        inputGain.connect(gateGain);
+        gateGain.connect(muteGainNode);
+        muteGainNode.connect(dest);
+
+        broadcastStream = dest.stream;
+
+        const samples = new Float32Array(analyser.fftSize);
+        let holdUntil = 0;
+
+        function tick() {
+          if (!isLive || !audioCtx) return;
+          analyser.getFloatTimeDomainData(samples);
+          let sumSq = 0;
+          for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
+          const rms = Math.sqrt(sumSq / samples.length);
+          const db = rms > 0 ? 20 * Math.log10(rms) : -100;
+
+          if (chkNoiseGate.checked && !isMuted) {
+            const now = performance.now();
+            if (db >= CONFIG.NOISE_GATE_DB) {
+              holdUntil = now + 220;
+              gateGain.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.015);
+            } else if (now > holdUntil) {
+              gateGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.06);
+            }
+          } else {
+            gateGain.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.02);
+          }
+
+          const pct = isMuted ? 0 : Math.min(100, Math.max(0, ((db + 60) / 55) * 100));
+          meterBar.style.width = `${pct.toFixed(0)}%`;
+          rafId = requestAnimationFrame(tick);
+        }
+        tick();
+      }
+
+      function startPeerHost() {
+        clearTimeout(retryPeerTimer);
+        const hostPeerId = `${CONFIG.PEER_PREFIX}${currentRoomId}`;
+        peer = new Peer(hostPeerId);
+
+        peer.on('open', () => {
+          liveBadge.textContent = 'LIVE';
+          liveBadge.className = 'badge live';
+          micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
+          micBadge.className = isMuted ? 'badge warn' : 'badge ok';
+          statusMsg.textContent = '';
+        });
+
+        peer.on('connection', (conn) => {
+          const listenerId = conn.peer;
+
+          const cleanup = () => {
+            const existing = listeners.get(listenerId);
+            if (existing) {
+              try { existing.call && existing.call.close(); } catch (_) {}
+              listeners.delete(listenerId);
+              updateListenerCount();
+            }
+          };
+
+          conn.on('open', () => {
+            if (!broadcastStream) return;
+            const call = peer.call(listenerId, broadcastStream);
+            listeners.set(listenerId, { conn, call });
+            updateListenerCount();
+            conn.send({ type: 'status', muted: isMuted });
+
+            call.on('close', cleanup);
+            call.on('error', cleanup);
+          });
+
+          conn.on('close', cleanup);
+          conn.on('error', cleanup);
+        });
+
+        peer.on('error', (err) => {
+          if (err.type === 'unavailable-id' && isLive) {
+            statusMsg.textContent = `Reclaiming Room ${currentRoomId}… retrying in 5s`;
+            liveBadge.textContent = 'RECLAIMING';
+            liveBadge.className = 'badge warn';
+            try { peer.destroy(); } catch (_) {}
+            retryPeerTimer = setTimeout(() => {
+              if (isLive) startPeerHost();
+            }, 5000);
+          } else {
+            statusMsg.textContent = `Network error: ${err.type}`;
+          }
+        });
+      }
+
+      async function goLive() {
+        btnGoLive.disabled = true;
+        statusMsg.textContent = 'Starting microphone…';
+        try {
+          renderPermanentQr(roomInput.value);
+          isLive = true;
+          isMuted = false;
+
+          setRoomLockState(false);
+          chkUnlockRoom.disabled = true;
+
+          await buildAudioPipeline();
+          await wakeLockManager.request();
+          startPeerHost();
+
+          btnGoLive.classList.add('hidden');
+          btnEndLive.classList.remove('hidden');
+          btnMute.classList.remove('hidden');
+          btnMute.textContent = 'MUTE MIC (HANDOFF)';
+          btnMute.className = 'btn-warn';
+        } catch (err) {
+          isLive = false;
+          chkUnlockRoom.disabled = false;
+          btnGoLive.disabled = false;
+          statusMsg.textContent = `Mic access failed: ${err.message}`;
+        }
+      }
+
+      async function endBroadcast() {
+        isLive = false;
+        isMuted = false;
+        clearTimeout(retryPeerTimer);
+        cancelAnimationFrame(rafId);
+
+        notifyAllListeners({ type: 'ended' });
+        for (const entry of listeners.values()) {
+          try { entry.call && entry.call.close(); } catch (_) {}
+          try { entry.conn && entry.conn.close(); } catch (_) {}
+        }
+        listeners.clear();
+        updateListenerCount();
+
+        if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
+        if (rawMicStream) { rawMicStream.getTracks().forEach(t => t.stop()); rawMicStream = null; }
+        if (audioCtx) { try { await audioCtx.close(); } catch (_) {} audioCtx = null; }
+        broadcastStream = null;
+        muteGainNode = null;
+
+        await wakeLockManager.release();
+
+        meterBar.style.width = '0%';
+        liveBadge.textContent = 'OFFLINE';
+        liveBadge.className = 'badge';
+        micBadge.textContent = 'Mic: Idle';
+        micBadge.className = 'badge';
+        statusMsg.textContent = '';
+
+        chkUnlockRoom.disabled = false;
+        setRoomLockState(false);
+        btnGoLive.disabled = false;
+        btnGoLive.classList.remove('hidden');
+        btnEndLive.classList.add('hidden');
+        btnMute.classList.add('hidden');
+      }
+
+      function toggleMute() {
+        if (!isLive || !muteGainNode || !audioCtx) return;
+        isMuted = !isMuted;
+        muteGainNode.gain.setTargetAtTime(isMuted ? 0.0 : 1.0, audioCtx.currentTime, 0.015);
+        btnMute.textContent = isMuted ? 'UNMUTE MIC (RESUME)' : 'MUTE MIC (HANDOFF)';
+        btnMute.className = isMuted ? 'btn-ok' : 'btn-warn';
+        micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
+        micBadge.className = isMuted ? 'badge warn' : 'badge ok';
+        notifyAllListeners({ type: 'status', muted: isMuted });
+      }
+
+      chkUnlockRoom.addEventListener('change', () => {
+        if (!chkUnlockRoom.checked) {
+          renderPermanentQr(roomInput.value);
+        }
+        setRoomLockState(chkUnlockRoom.checked);
+      });
+
+      btnApplyRoom.addEventListener('click', () => {
+        renderPermanentQr(roomInput.value);
+        setRoomLockState(false);
+      });
+
+      btnGoLive.addEventListener('click', goLive);
+      btnEndLive.addEventListener('click', endBroadcast);
+      btnMute.addEventListener('click', toggleMute);
+
+      btnCopyLink.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(urlText.textContent);
+          btnCopyLink.textContent = 'Copied!';
+          setTimeout(() => { btnCopyLink.textContent = 'Copy Link'; }, 1500);
+        } catch (_) {}
+      });
+
+      btnPrintQr.addEventListener('click', () => window.print());
+
+      setRoomLockState(false);
+      renderPermanentQr(currentRoomId);
+    }
+
+    // =========================================================================
+    // LISTENER MODE (One-way audio, lock-screen Media Session + auto-reconnect)
+    // =========================================================================
+    function initListener(roomId) {
+      document.getElementById('view-listener').classList.remove('hidden');
+      document.getElementById('listener-room-label').textContent = roomId;
+      document.getElementById('header-room-pill').textContent = `ROOM: ${roomId}`;
+
+      const badge = document.getElementById('listener-badge');
+      const statusText = document.getElementById('listener-status-text');
+      const audioEl = document.getElementById('remote-audio');
+      const btnEnable = document.getElementById('btn-enable-audio');
+      const btnRecord = document.getElementById('btn-record');
+      const btnReconnect = document.getElementById('btn-reconnect');
+      const meterBar = document.getElementById('listener-meter');
+
+      const hostPeerId = `${CONFIG.PEER_PREFIX}${roomId}`;
+      let peer = null;
+      let dataConn = null;
+      let activeCall = null;
+      let remoteStream = null;
+      let audioUnlocked = false;
+      let reconnectTimer = null;
+      let mediaRecorder = null;
+      let recordedChunks = [];
+
+      function setStatus(label, cls, message) {
+        badge.textContent = label;
+        badge.className = `badge ${cls}`.trim();
+        statusText.textContent = message;
+      }
+
+      function setupMediaSession() {
+        if (!('mediaSession' in navigator)) return;
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: `WaveCast Live — Room ${roomId}`,
+          artist: 'Live One-Way Broadcast'
+        });
+        navigator.mediaSession.setActionHandler('play', () => audioEl.play().catch(() => {}));
+        navigator.mediaSession.setActionHandler('pause', () => audioEl.pause());
+      }
+
+      async function tryPlayAudio() {
+        if (!remoteStream) return;
+        try {
+          await audioEl.play();
+          audioUnlocked = true;
+          btnEnable.textContent = 'LIVE AUDIO PLAYING';
+          btnEnable.className = 'btn-ok';
+          btnRecord.disabled = false;
+          setupMediaSession();
+        } catch (_) {
+          btnEnable.textContent = 'TAP TO ENABLE LIVE AUDIO';
+          btnEnable.className = 'btn-primary';
+        }
+      }
+
+      function scheduleReconnect() {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => connectToHost(), 4000);
+      }
+
+      function connectToHost() {
+        clearTimeout(reconnectTimer);
+        if (!peer || peer.disconnected || peer.destroyed) {
+          startPeer();
+          return;
+        }
+        if (dataConn) { try { dataConn.close(); } catch (_) {} }
+        setStatus('CONNECTING', 'warn', `Looking for Room ${roomId}…`);
+
+        dataConn = peer.connect(hostPeerId, { reliable: true });
+
+        dataConn.on('data', (msg) => {
+          if (msg && msg.type === 'status') {
+            if (msg.muted) {
+              setStatus('STANDBY', 'warn', 'Broadcaster microphone is muted (speaker handoff).');
+            } else {
+              setStatus('LIVE', 'ok', 'Receiving live broadcast audio.');
+            }
+          } else if (msg && msg.type === 'ended') {
+            setStatus('WAITING', 'warn', 'Broadcast ended. Waiting for station to resume…');
+            scheduleReconnect();
+          }
+        });
+
+        dataConn.on('close', () => {
+          setStatus('WAITING', 'warn', 'Disconnected. Retrying automatically…');
+          scheduleReconnect();
+        });
+        dataConn.on('error', () => scheduleReconnect());
+      }
+
+      function startPeer() {
+        if (peer) { try { peer.destroy(); } catch (_) {} }
+        peer = new Peer();
+
+        peer.on('open', () => connectToHost());
+
+        peer.on('call', (call) => {
+          if (activeCall) { try { activeCall.close(); } catch (_) {} }
+          activeCall = call;
+          call.answer();
+
+          call.on('stream', (stream) => {
+            remoteStream = stream;
+            audioEl.srcObject = stream;
+            setStatus('LIVE', 'ok', 'Connected to live broadcast.');
+            meterBar.style.width = '100%';
+            tryPlayAudio();
+          });
+
+          call.on('close', () => {
+            meterBar.style.width = '0%';
+            setStatus('WAITING', 'warn', 'Stream paused. Reconnecting…');
+            scheduleReconnect();
+          });
+        });
+
+        peer.on('error', () => {
+          setStatus('WAITING', 'warn', 'Broadcaster is offline. Retrying every 4s…');
+          scheduleReconnect();
+        });
+      }
+
+      btnEnable.addEventListener('click', () => {
+        audioUnlocked = true;
+        tryPlayAudio();
+      });
+
+      btnReconnect.addEventListener('click', () => startPeer());
+
+      btnRecord.addEventListener('click', () => {
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          mediaRecorder.stop();
+          return;
+        }
+        if (!remoteStream || !window.MediaRecorder) return;
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(remoteStream);
+        mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recordedChunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `wavecast-${roomId}-${Date.now()}.webm`;
+          a.click();
+          URL.revokeObjectURL(url);
+          btnRecord.textContent = 'Record Live Stream';
+          btnRecord.className = 'btn-ghost';
+        };
+        mediaRecorder.start();
+        btnRecord.textContent = 'Stop & Save Recording';
+        btnRecord.className = 'btn-live';
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          if (audioUnlocked && remoteStream && audioEl.paused) {
+            audioEl.play().catch(() => {});
+          }
+          if (!dataConn || !dataConn.open) {
+            connectToHost();
+          }
+        }
+      });
+
+      startPeer();
+    }
+
+    // =========================================================================
+    // BOOTSTRAP
+    // =========================================================================
+    const route = parseHash();
+    if (route.role === 'listener') {
+      initListener(route.room);
+    } else {
+      initBroadcaster(route.room);
+    }
+  </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>WaveCast Live — Instant Browser-to-Phone Audio Broadcast</title>
   <style>
