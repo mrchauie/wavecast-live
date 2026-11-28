@@ -916,6 +916,12 @@
       let isMuted = false;
       let holdUntil = 0;
 
+      // Background-resilience state
+      let micSource = null;
+      let highpassNode = null;
+      let keepAliveEl = null;
+      let interrupted = false;
+
       const listeners = new Map();
 
       const hostVisualizer = createVisualizer(
@@ -1070,6 +1076,96 @@
         }
       }
 
+      // ---------- Background / interruption resilience ----------
+
+      // Silent looping audio + Media Session keeps the page classified as "playing media".
+      function startKeepAlive() {
+        if (keepAliveEl) return;
+        const sr = 8000, n = sr;                       // 1 second of silence
+        const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+        const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+        w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt ');
+        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+        v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+        w(36, 'data'); v.setUint32(40, n * 2, true);
+        keepAliveEl = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+        keepAliveEl.loop = true;
+        keepAliveEl.play().catch(() => {});
+
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: `Broadcasting — Room ${currentRoomId}`, artist: 'WaveCast Live'
+          });
+          navigator.mediaSession.playbackState = 'playing';
+          navigator.mediaSession.setActionHandler('pause', () => { if (!isMuted) toggleMute(); });
+          navigator.mediaSession.setActionHandler('play',  () => { if (isMuted) toggleMute(); });
+        }
+      }
+
+      function stopKeepAlive() {
+        if (keepAliveEl) {
+          keepAliveEl.pause();
+          try { URL.revokeObjectURL(keepAliveEl.src); } catch {}
+          keepAliveEl = null;
+        }
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = 'none';
+          try { navigator.mediaSession.setActionHandler('pause', null); } catch {}
+          try { navigator.mediaSession.setActionHandler('play', null); } catch {}
+        }
+      }
+
+      // (Re)attach a fresh mic stream to the EXISTING graph. Listener calls are untouched.
+      async function attachMic() {
+        const constraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        if (micSelect.value) constraints.deviceId = { exact: micSelect.value };
+
+        const old = rawMicStream;
+        rawMicStream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+        if (old) old.getTracks().forEach(t => t.stop());
+        if (micSource) { try { micSource.disconnect(); } catch {} }
+
+        micSource = audioCtx.createMediaStreamSource(rawMicStream);
+        micSource.connect(highpassNode);
+
+        rawMicStream.getAudioTracks().forEach(track => {
+          track.onmute   = () => setInterrupted(true);
+          track.onunmute = () => setInterrupted(false);
+          track.onended  = () => setInterrupted(true);
+        });
+      }
+
+      function setInterrupted(state) {
+        if (!isLive || interrupted === state) return;
+        interrupted = state;
+        micBadge.textContent = state ? 'Mic: INTERRUPTED' : (isMuted ? 'Mic: Muted' : 'Mic: On Air');
+        micBadge.className = state ? 'badge warn' : (isMuted ? 'badge warn' : 'badge ok');
+        statusMsg.textContent = state ? 'Phone paused the mic (app in background). Return here to resume.' : '';
+        notifyAllListeners({ type: 'status', muted: isMuted, interrupted: state });
+      }
+
+      async function recoverIfNeeded() {
+        if (!isLive || !audioCtx) return;
+        if (audioCtx.state !== 'running') { try { await audioCtx.resume(); } catch {} }
+        if (keepAliveEl && keepAliveEl.paused) keepAliveEl.play().catch(() => {});
+        if (peer && peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch {} }
+
+        const track = rawMicStream?.getAudioTracks()[0];
+        if (!track || track.readyState === 'ended' || track.muted) {
+          try { await attachMic(); setInterrupted(false); }
+          catch (e) { statusMsg.textContent = `Could not resume mic: ${e.message}`; }
+        }
+        await wakeLockManager.request();
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') recoverIfNeeded();
+      });
+      window.addEventListener('pageshow', recoverIfNeeded);
+
+      // ---------- Audio pipeline ----------
+
       async function teardownAudioPipeline() {
         hostVisualizer.stop();
         if (rawMicStream) {
@@ -1085,33 +1181,21 @@
         gateGainNode = null;
         muteGainNode = null;
         monitorGainNode = null;
+        micSource = null;
+        highpassNode = null;
+        interrupted = false;
         levelBadge.textContent = 'Level: -∞ dB';
         gateBadge.textContent = `Gate: ${CONFIG.NOISE_GATE_DB} dB`;
         gateBadge.className = 'badge';
       }
 
       async function buildAudioPipeline({ enableLocalMonitor = false } = {}) {
-        const selectedDeviceId = micSelect.value;
-        const audioConstraints = {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        };
-        if (selectedDeviceId) {
-          audioConstraints.deviceId = { exact: selectedDeviceId };
-        }
-
-        rawMicStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-        await populateMicrophones();
-
         audioCtx = new AudioContext();
         if (audioCtx.state === 'suspended') await audioCtx.resume();
 
-        const source = audioCtx.createMediaStreamSource(rawMicStream);
-
-        const highpass = audioCtx.createBiquadFilter();
-        highpass.type = 'highpass';
-        highpass.frequency.value = CONFIG.HIGHPASS_HZ;
+        highpassNode = audioCtx.createBiquadFilter();
+        highpassNode.type = 'highpass';
+        highpassNode.frequency.value = CONFIG.HIGHPASS_HZ;
 
         inputGainNode = audioCtx.createGain();
         inputGainNode.gain.value = Number(gainSlider.value) / 100;
@@ -1130,8 +1214,7 @@
 
         const dest = audioCtx.createMediaStreamDestination();
 
-        source.connect(highpass);
-        highpass.connect(inputGainNode);
+        highpassNode.connect(inputGainNode);
         inputGainNode.connect(analyser);
         inputGainNode.connect(gateGainNode);
         gateGainNode.connect(muteGainNode);
@@ -1140,6 +1223,8 @@
         monitorGainNode.connect(audioCtx.destination);
 
         broadcastStream = dest.stream;
+        await attachMic();
+        await populateMicrophones();
         hostVisualizer.start(analyser, () => isMuted);
       }
 
@@ -1218,6 +1303,11 @@
           statusMsg.textContent = '';
         });
 
+        // Phones drop the signaling WebSocket in the background; reconnect it.
+        peer.on('disconnected', () => {
+          if (isLive && peer && !peer.destroyed) { try { peer.reconnect(); } catch {} }
+        });
+
         peer.on('connection', (conn) => {
           const listenerId = conn.peer;
           const cleanup = () => {
@@ -1234,7 +1324,7 @@
             const call = peer.call(listenerId, broadcastStream);
             listeners.set(listenerId, { conn, call });
             updateListenerCount();
-            conn.send({ type: 'status', muted: isMuted });
+            conn.send({ type: 'status', muted: isMuted, interrupted });
             call.on('close', cleanup);
             call.on('error', cleanup);
           });
@@ -1260,6 +1350,8 @@
         btnGoLive.disabled = true;
         statusMsg.textContent = 'Starting microphone…';
         try {
+          startKeepAlive();   // must run synchronously inside the tap gesture (iOS)
+
           if (isTestingMic) await stopMicTest();
 
           renderPermanentQr(roomInput.value);
@@ -1283,6 +1375,7 @@
           btnMute.className = 'btn-warn';
         } catch (err) {
           isLive = false;
+          stopKeepAlive();
           await teardownAudioPipeline();
           chkUnlockRoom.disabled = false;
           micSelect.disabled = false;
@@ -1296,6 +1389,8 @@
       async function endBroadcast() {
         isLive = false;
         isMuted = false;
+        stopKeepAlive();
+        interrupted = false;
         clearTimeout(retryPeerTimer);
 
         for (const entry of listeners.values()) {
@@ -1334,7 +1429,7 @@
         btnMute.className = isMuted ? 'btn-ok' : 'btn-warn';
         micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
         micBadge.className = isMuted ? 'badge warn' : 'badge ok';
-        notifyAllListeners({ type: 'status', muted: isMuted });
+        notifyAllListeners({ type: 'status', muted: isMuted, interrupted });
       }
 
       gainSlider.addEventListener('input', () => {
@@ -1491,7 +1586,9 @@
 
         dataConn.on('data', (msg) => {
           if (msg?.type === 'status') {
-            if (msg.muted) {
+            if (msg.interrupted) {
+              setStatus('STANDBY', 'warn', 'Broadcaster switched apps. Audio will resume shortly.');
+            } else if (msg.muted) {
               setStatus('STANDBY', 'warn', 'Broadcaster microphone is muted (speaker handoff).');
             } else {
               setStatus('LIVE', 'ok', 'Receiving live broadcast audio.');
