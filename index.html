@@ -637,6 +637,7 @@
 
         <div class="badges" style="margin-bottom:10px;">
           <span id="listener-relay-badge" class="badge">Relay: Loading TURN…</span>
+          <span id="listener-audio-badge" class="badge ok">Audio: Unmuted</span>
         </div>
 
         <div id="listener-status-text" class="status-panel">Waiting for broadcaster station…</div>
@@ -651,6 +652,7 @@
 
         <div class="action-stack">
           <button id="btn-enable-audio" class="btn-primary">TAP TO ENABLE LIVE AUDIO</button>
+          <button id="btn-listener-mute" class="btn-warn">MUTE AUDIO</button>
           <div class="row">
             <button id="btn-listener-sound-test" class="btn-ghost">Sound Test</button>
             <button id="btn-reconnect" class="btn-ghost">Reconnect</button>
@@ -1210,7 +1212,7 @@
       window.addEventListener('pageshow', recoverIfNeeded);
       window.addEventListener('online', recoverIfNeeded);
 
-      // ---------- Audio pipeline ----------
+      // ---------- Audio pipeline (immediate transitions, no fades) ----------
 
       function applyFilterState() {
         const enabled = chkNoiseGate.checked;
@@ -1218,8 +1220,8 @@
         filterBadge.className = enabled ? 'badge ok' : 'badge';
         if (!audioCtx || !highpassNode || !lowpassNode) return;
         const now = audioCtx.currentTime;
-        highpassNode.frequency.setTargetAtTime(enabled ? CONFIG.HIGHPASS_HZ : 10, now, 0.02);
-        lowpassNode.frequency.setTargetAtTime(enabled ? CONFIG.LOWPASS_HZ : 22000, now, 0.02);
+        highpassNode.frequency.setValueAtTime(enabled ? CONFIG.HIGHPASS_HZ : 10, now);
+        lowpassNode.frequency.setValueAtTime(enabled ? CONFIG.LOWPASS_HZ : 22000, now);
       }
 
       function applyGainFromSlider() {
@@ -1228,7 +1230,7 @@
         if (inputGainNode && audioCtx) {
           const now = audioCtx.currentTime;
           inputGainNode.gain.cancelScheduledValues(now);
-          inputGainNode.gain.setTargetAtTime(Math.pow(10, db / 20), now, 0.015);
+          inputGainNode.gain.setValueAtTime(Math.pow(10, db / 20), now);
         }
       }
 
@@ -1237,7 +1239,7 @@
         if (!detectorAnalyser) return;
         const buf = new Float32Array(detectorAnalyser.fftSize);
 
-        gateTimer = setInterval(() => {
+        const evaluateGate = () => {
           if (!audioCtx || !gateGainNode || !detectorAnalyser) return;
           detectorAnalyser.getFloatTimeDomainData(buf);
 
@@ -1263,18 +1265,21 @@
 
             const t = audioCtx.currentTime;
             gateGainNode.gain.cancelScheduledValues(t);
-            gateGainNode.gain.setTargetAtTime(gateIsOpen ? 1.0 : 0.0, t, gateIsOpen ? 0.008 : 0.05);
+            gateGainNode.gain.setValueAtTime(gateIsOpen ? 1.0 : 0.0, t);
             gateBadge.textContent = gateIsOpen ? `Gate: OPEN (${openThresh} dB)` : `Gate: CLOSED (${openThresh} dB)`;
             gateBadge.className = gateIsOpen ? 'badge ok' : 'badge';
           } else {
             gateIsOpen = !isMuted;
             const t = audioCtx.currentTime;
             gateGainNode.gain.cancelScheduledValues(t);
-            gateGainNode.gain.setTargetAtTime(1.0, t, 0.02);
+            gateGainNode.gain.setValueAtTime(1.0, t);
             gateBadge.textContent = isMuted ? 'Gate: MUTED' : 'Gate: BYPASSED';
             gateBadge.className = 'badge';
           }
-        }, 25);
+        };
+
+        evaluateGate();
+        gateTimer = setInterval(evaluateGate, 25);
       }
 
       async function teardownAudioPipeline() {
@@ -1282,6 +1287,10 @@
         gateTimer = null;
         gateIsOpen = false;
         hostVisualizer.stop();
+        if (broadcastStream) {
+          broadcastStream.getTracks().forEach(t => t.stop());
+          broadcastStream = null;
+        }
         if (rawMicStream) {
           rawMicStream.getTracks().forEach(t => t.stop());
           rawMicStream = null;
@@ -1290,7 +1299,6 @@
           try { await audioCtx.close(); } catch {}
           audioCtx = null;
         }
-        broadcastStream = null;
         inputGainNode = null;
         gateGainNode = null;
         muteGainNode = null;
@@ -1544,6 +1552,23 @@
       async function endBroadcast() {
         isLive = false;
         isMuted = false;
+
+        // Hard-cut audio immediately with no fade-out
+        if (muteGainNode && audioCtx) {
+          const t = audioCtx.currentTime;
+          muteGainNode.gain.cancelScheduledValues(t);
+          muteGainNode.gain.setValueAtTime(0.0, t);
+        }
+        if (broadcastStream) {
+          broadcastStream.getTracks().forEach(t => t.stop());
+        }
+        if (rawMicStream) {
+          rawMicStream.getTracks().forEach(t => t.stop());
+        }
+
+        // Notify listeners immediately so they cut playback right away
+        notifyAllListeners({ type: 'ended' });
+
         stopKeepAlive();
         interrupted = false;
         clearTimeout(retryPeerTimer);
@@ -1581,7 +1606,9 @@
       function toggleMute() {
         if (!isLive || !muteGainNode || !audioCtx) return;
         isMuted = !isMuted;
-        muteGainNode.gain.setTargetAtTime(isMuted ? 0.0 : 1.0, audioCtx.currentTime, 0.015);
+        const t = audioCtx.currentTime;
+        muteGainNode.gain.cancelScheduledValues(t);
+        muteGainNode.gain.setValueAtTime(isMuted ? 0.0 : 1.0, t);
         btnMute.textContent = isMuted ? 'UNMUTE MIC (RESUME)' : 'MUTE MIC (HANDOFF)';
         btnMute.className = isMuted ? 'btn-ok' : 'btn-warn';
         micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
@@ -1600,7 +1627,9 @@
 
       chkMicMonitor.addEventListener('change', () => {
         if (monitorGainNode && audioCtx && isTestingMic && !isLive) {
-          monitorGainNode.gain.setTargetAtTime(chkMicMonitor.checked ? 0.8 : 0.0, audioCtx.currentTime, 0.02);
+          const t = audioCtx.currentTime;
+          monitorGainNode.gain.cancelScheduledValues(t);
+          monitorGainNode.gain.setValueAtTime(chkMicMonitor.checked ? 0.8 : 0.0, t);
         }
       });
 
@@ -1668,9 +1697,11 @@
 
       const badge = document.getElementById('listener-badge');
       const relayBadge = document.getElementById('listener-relay-badge');
+      const audioBadge = document.getElementById('listener-audio-badge');
       const statusText = document.getElementById('listener-status-text');
       const audioEl = document.getElementById('remote-audio');
       const btnEnable = document.getElementById('btn-enable-audio');
+      const btnListenerMute = document.getElementById('btn-listener-mute');
       const btnSoundTest = document.getElementById('btn-listener-sound-test');
       const btnReconnect = document.getElementById('btn-reconnect');
       const listenerCanvas = document.getElementById('listener-visualizer');
@@ -1685,9 +1716,40 @@
       let connectWatchdog = null;
       let iceDisconnectTimer = null;
       let isStartingPeer = false;
+      let isListenerMuted = false;
       let visualCtx = null;
 
       const listenerVisualizer = createVisualizer(listenerCanvas, listenerMeter);
+
+      function syncListenerMuteUI() {
+        audioEl.muted = isListenerMuted;
+        btnListenerMute.textContent = isListenerMuted ? 'UNMUTE AUDIO' : 'MUTE AUDIO';
+        btnListenerMute.className = isListenerMuted ? 'btn-ok' : 'btn-warn';
+        audioBadge.textContent = isListenerMuted ? 'Audio: Muted' : 'Audio: Unmuted';
+        audioBadge.className = isListenerMuted ? 'badge warn' : 'badge ok';
+      }
+
+      function toggleListenerMute() {
+        isListenerMuted = !isListenerMuted;
+        syncListenerMuteUI();
+        if (!isListenerMuted && remoteStream && audioEl.paused) {
+          tryPlayAudio();
+        }
+      }
+
+      function stopRemoteAudioImmediate() {
+        clearTimeout(iceDisconnectTimer);
+        audioEl.pause();
+        audioEl.srcObject = null;
+        remoteStream = null;
+        listenerVisualizer.stop();
+        if (visualCtx) {
+          visualCtx.close().catch(() => {});
+          visualCtx = null;
+        }
+        btnEnable.textContent = 'TAP TO ENABLE LIVE AUDIO';
+        btnEnable.className = 'btn-primary';
+      }
 
       async function attachStreamVisualizer(stream) {
         try {
@@ -1701,7 +1763,7 @@
           const analyser = visualCtx.createAnalyser();
           analyser.fftSize = 1024;
           source.connect(analyser);
-          listenerVisualizer.start(analyser, () => false);
+          listenerVisualizer.start(analyser, () => isListenerMuted);
         } catch {}
       }
 
@@ -1710,8 +1772,13 @@
           title: `WaveCast Live — Room ${roomId}`,
           artist: 'Live One-Way Broadcast'
         });
-        navigator.mediaSession.setActionHandler('play', () => audioEl.play().catch(() => {}));
-        navigator.mediaSession.setActionHandler('pause', () => audioEl.pause());
+        navigator.mediaSession.setActionHandler('play', () => {
+          if (isListenerMuted) toggleListenerMute();
+          audioEl.play().catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          if (!isListenerMuted) toggleListenerMute();
+        });
       }
 
       function setStatus(label, cls, message) {
@@ -1725,6 +1792,8 @@
           visualCtx.resume().catch(() => {});
         }
         if (!remoteStream) return;
+        audioEl.volume = 1.0;
+        audioEl.muted = isListenerMuted;
         try {
           await audioEl.play();
           btnEnable.textContent = 'LIVE AUDIO PLAYING';
@@ -1775,6 +1844,13 @@
         });
 
         dataConn.on('data', (msg) => {
+          if (msg?.type === 'ended') {
+            stopRemoteAudioImmediate();
+            if (activeCall) { try { activeCall.close(); } catch {} activeCall = null; }
+            setStatus('OFFLINE', '', 'Broadcast ended. Waiting for next session…');
+            scheduleReconnect();
+            return;
+          }
           if (msg?.type === 'status') {
             if (msg.interrupted) {
               setStatus('STANDBY', 'warn', 'Broadcaster switched apps. Audio will resume shortly.');
@@ -1787,6 +1863,7 @@
         });
 
         dataConn.on('close', () => {
+          stopRemoteAudioImmediate();
           setStatus('WAITING', 'warn', 'Disconnected. Retrying automatically…');
           scheduleReconnect();
         });
@@ -1798,6 +1875,7 @@
         isStartingPeer = true;
         try {
           clearConnectionTimers();
+          stopRemoteAudioImmediate();
 
           if (activeCall) { try { activeCall.close(); } catch {} activeCall = null; }
           if (dataConn) { try { dataConn.close(); } catch {} dataConn = null; }
@@ -1835,6 +1913,8 @@
           call.on('stream', (stream) => {
             clearTimeout(iceDisconnectTimer);
             remoteStream = stream;
+            audioEl.volume = 1.0;
+            audioEl.muted = isListenerMuted;
             audioEl.srcObject = stream;
             setStatus('LIVE', 'ok', 'Connected to live broadcast.');
             attachStreamVisualizer(stream);
@@ -1842,9 +1922,8 @@
           });
 
           call.on('close', () => {
-            clearTimeout(iceDisconnectTimer);
-            listenerVisualizer.stop();
-            setStatus('WAITING', 'warn', 'Stream paused. Reconnecting…');
+            stopRemoteAudioImmediate();
+            setStatus('WAITING', 'warn', 'Stream stopped. Reconnecting…');
             scheduleReconnect();
           });
 
@@ -1857,12 +1936,13 @@
                 clearTimeout(iceDisconnectTimer);
                 iceDisconnectTimer = setTimeout(() => {
                   if (call.peerConnection?.iceConnectionState === 'disconnected') {
+                    stopRemoteAudioImmediate();
                     setStatus('WAITING', 'warn', 'Network changed. Reconnecting…');
                     startPeer();
                   }
                 }, 6000);
               } else if (state === 'failed') {
-                clearTimeout(iceDisconnectTimer);
+                stopRemoteAudioImmediate();
                 setStatus('WAITING', 'warn', 'Audio relay dropped. Reconnecting…');
                 scheduleReconnect(true);
               }
@@ -1882,6 +1962,7 @@
       }
 
       btnEnable.addEventListener('click', tryPlayAudio);
+      btnListenerMute.addEventListener('click', toggleListenerMute);
 
       btnSoundTest.addEventListener('click', async () => {
         btnSoundTest.disabled = true;
@@ -1915,6 +1996,7 @@
         if (!dataConn || !dataConn.open) startPeer();
       });
 
+      syncListenerMuteUI();
       listenerVisualizer.drawIdle();
       startPeer();
     }
