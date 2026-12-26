@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WaveCast Live — Room TJCHK</title>
+  <title>WaveCast Live v0.1.0-beta.1 — Room TJCHK</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
@@ -99,12 +99,31 @@
       letter-spacing: 0.05em;
     }
 
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
     .brand-title {
       margin: 0;
       font-size: 1.1rem;
       font-weight: 700;
       color: var(--reversed-white);
       letter-spacing: 0.02em;
+    }
+
+    .version-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      color: rgba(255, 255, 255, 0.92);
+      white-space: nowrap;
     }
 
     .brand-subtitle {
@@ -496,7 +515,10 @@
           />
         </div>
         <div>
-          <p class="brand-title">WaveCast Live</p>
+          <div class="brand-title-row">
+            <p class="brand-title">WaveCast Live</p>
+            <span id="app-version-tag" class="version-tag no-print">v0.1.0-beta.1</span>
+          </div>
           <p class="brand-subtitle">One-Way Audio Broadcast</p>
         </div>
       </div>
@@ -667,6 +689,8 @@
 
   <script>
     const CONFIG = {
+      // Increment beta number on every new iteration (v0.1.0-beta.1 -> v0.1.0-beta.2, ...)
+      APP_VERSION: 'v0.1.0-beta.1',
       FIXED_ROOM_ID: 'TJCHK',
       PEER_PREFIX: 'wavecast-live-room-',
       HIGHPASS_HZ: 140,
@@ -680,6 +704,12 @@
         { urls: 'stun:stun1.l.google.com:19302' }
       ]
     };
+
+    function syncVersionDisplay(roomId = CONFIG.FIXED_ROOM_ID) {
+      const versionTagEl = document.getElementById('app-version-tag');
+      if (versionTagEl) versionTagEl.textContent = CONFIG.APP_VERSION;
+      document.title = `WaveCast Live ${CONFIG.APP_VERSION} — Room ${roomId}`;
+    }
 
     // Fetch fresh ephemeral TURN/STUN ICE servers from Metered with safe STUN fallback
     async function fetchIceServers() {
@@ -1093,6 +1123,7 @@
         roomInput.value = currentRoomId;
         qrRoomLabel.textContent = currentRoomId;
         headerRoomPill.textContent = `ROOM: ${currentRoomId}`;
+        syncVersionDisplay(currentRoomId);
 
         const shareUrl = buildListenerUrl(currentRoomId);
         urlText.textContent = shareUrl;
@@ -1156,7 +1187,7 @@
 
         if ('mediaSession' in navigator) {
           navigator.mediaSession.metadata = new MediaMetadata({
-            title: `Broadcasting — Room ${currentRoomId}`, artist: 'WaveCast Live'
+            title: `Broadcasting — Room ${currentRoomId}`, artist: `WaveCast Live ${CONFIG.APP_VERSION}`
           });
           navigator.mediaSession.playbackState = 'playing';
           navigator.mediaSession.setActionHandler('pause', () => { if (!isMuted) toggleMute(); });
@@ -1793,6 +1824,7 @@
       document.getElementById('view-listener').classList.remove('hidden');
       document.getElementById('listener-room-label').textContent = roomId;
       document.getElementById('header-room-pill').textContent = `ROOM: ${roomId}`;
+      syncVersionDisplay(roomId);
 
       const badge = document.getElementById('listener-badge');
       const relayBadge = document.getElementById('listener-relay-badge');
@@ -1869,7 +1901,7 @@
       if ('mediaSession' in navigator) {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: `WaveCast Live — Room ${roomId}`,
-          artist: 'Live One-Way Broadcast'
+          artist: `Live One-Way Broadcast (${CONFIG.APP_VERSION})`
         });
         navigator.mediaSession.setActionHandler('play', () => {
           if (isListenerMuted) toggleListenerMute();
@@ -2106,6 +2138,7 @@
     }
 
     const route = parseHash();
+    syncVersionDisplay(route.room);
     if (route.role === 'listener') {
       initListener(route.room);
     } else {
