@@ -551,7 +551,7 @@
           <button id="btn-refresh-mics" class="btn-ghost btn-compact">Refresh</button>
         </div>
 
-        <!-- Live Sound Visuals (Waveform + Meter + dB / Gate Badges) -->
+        <!-- Live Sound Visuals (Waveform + Meter + dB / Silence Badges) -->
         <div class="visualizer-box">
           <canvas id="host-visualizer" class="visualizer-canvas"></canvas>
           <div class="meter-wrap" aria-label="Microphone level">
@@ -559,7 +559,7 @@
           </div>
           <div class="visualizer-meta">
             <span id="badge-level" class="badge">Input: -∞ dB</span>
-            <span id="badge-gate" class="badge">Gate: -34 dB</span>
+            <span id="badge-gate" class="badge">Silence: -34 dB</span>
             <span id="badge-filter" class="badge ok">Voice Filter: 140 Hz–7.5 kHz</span>
           </div>
         </div>
@@ -573,10 +573,10 @@
           <input id="gain-slider" type="range" min="-24" max="18" step="1" value="0" />
         </div>
 
-        <!-- Noise Gate Threshold Slider -->
+        <!-- Silence Detection Threshold Slider -->
         <div class="slider-block">
           <div class="field-label-row">
-            <label for="gate-slider">Noise Gate Threshold</label>
+            <label for="gate-slider">Silence Threshold (Auto-Mute 5m / Auto-End 30m)</label>
             <strong id="gate-value-label">-34 dB</strong>
           </div>
           <input id="gate-slider" type="range" min="-60" max="-15" step="1" value="-34" />
@@ -600,7 +600,7 @@
         <div class="toggle-list">
           <label class="toggle-item">
             <input id="chk-noise-gate" type="checkbox" checked />
-            Noise Gate + Voice Band Filter (140 Hz–7.5 kHz)
+            Auto-Mute after 5m silence + Voice Band Filter (140 Hz–7.5 kHz)
           </label>
           <label class="toggle-item">
             <input id="chk-mic-monitor" type="checkbox" />
@@ -672,8 +672,8 @@
       HIGHPASS_HZ: 140,
       LOWPASS_HZ: 7500,
       NOISE_GATE_DB: -34,
-      NOISE_GATE_HYSTERESIS_DB: 4,
-      GATE_HOLD_MS: 240,
+      SILENCE_MUTE_MS: 5 * 60 * 1000,   // Auto-mute mic after 5 minutes of silence
+      SILENCE_END_MS: 30 * 60 * 1000,   // End broadcast after 30 minutes of silence
       METERED_TURN_URL: 'https://tjchkcast.metered.live/api/v1/turn/credentials?apiKey=9de8bf9fb6c47b8e332a4b7b1ed0358e21d9',
       FALLBACK_ICE_SERVERS: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -730,6 +730,13 @@
     function buildListenerUrl(roomId) {
       const base = window.location.href.split('#')[0];
       return `${base}#role=listener&room=${encodeURIComponent(roomId)}`;
+    }
+
+    function formatCountdown(ms) {
+      const totalSec = Math.max(0, Math.ceil(ms / 1000));
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${mins}:${String(secs).padStart(2, '0')}`;
     }
 
     // Shared High-DPI Waveform Renderer
@@ -968,16 +975,17 @@
       let isLive = false;
       let isTestingMic = false;
       let isMuted = false;
-      let holdUntil = 0;
 
-      // Audio filter, limiter & gate state
+      // Audio filter, limiter & silence-timeout state
       let micSource = null;
       let highpassNode = null;
       let lowpassNode = null;
       let limiterNode = null;
       let detectorAnalyser = null;
       let gateTimer = null;
-      let gateIsOpen = false;
+      let gateIsOpen = true;
+      let lastSoundAt = Date.now();
+      let wasAutoMuted = false;
 
       // Background-resilience state
       let keepAliveEl = null;
@@ -1014,7 +1022,6 @@
           let inputs = devices.filter(d => d.kind === 'audioinput');
           const hasUnlabelled = inputs.length === 0 || inputs.some(d => !d.label);
 
-          // Unlock device labels via getUserMedia when explicitly requested or when permission is already granted
           if (hasUnlabelled && !rawMicStream) {
             let shouldProbe = requestPermission;
             if (!shouldProbe && navigator.permissions?.query) {
@@ -1110,12 +1117,32 @@
         }
       }
 
+      function syncHostMicBadge() {
+        if (!isLive) {
+          micBadge.textContent = isTestingMic ? (gateIsOpen ? 'Mic: Testing' : 'Mic: Auto-Muted') : 'Mic: Idle';
+          micBadge.className = isTestingMic ? (gateIsOpen ? 'badge ok' : 'badge warn') : 'badge';
+          return;
+        }
+        if (interrupted) {
+          micBadge.textContent = 'Mic: INTERRUPTED';
+          micBadge.className = 'badge warn';
+        } else if (isMuted) {
+          micBadge.textContent = 'Mic: Muted';
+          micBadge.className = 'badge warn';
+        } else if (!gateIsOpen) {
+          micBadge.textContent = 'Mic: Auto-Muted';
+          micBadge.className = 'badge warn';
+        } else {
+          micBadge.textContent = 'Mic: On Air';
+          micBadge.className = 'badge ok';
+        }
+      }
+
       // ---------- Background / interruption resilience ----------
 
-      // Silent looping audio + Media Session keeps the page classified as "playing media".
       function startKeepAlive() {
         if (keepAliveEl) return;
-        const sr = 8000, n = sr;                       // 1 second of silence
+        const sr = 8000, n = sr;
         const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
         const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
         w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt ');
@@ -1150,13 +1177,12 @@
         }
       }
 
-      // (Re)attach a fresh mic stream to the EXISTING graph. Listener calls are untouched.
       async function attachMic() {
         const constraints = {
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: false, // Stops browser from boosting laptop fan/room noise and fighting Gain
-          voiceIsolation: true,   // Uses OS neural voice isolation on supported browsers
+          autoGainControl: false,
+          voiceIsolation: true,
           channelCount: 1
         };
         if (micSelect.value) constraints.deviceId = { exact: micSelect.value };
@@ -1186,10 +1212,14 @@
       function setInterrupted(state) {
         if (!isLive || interrupted === state) return;
         interrupted = state;
-        micBadge.textContent = state ? 'Mic: INTERRUPTED' : (isMuted ? 'Mic: Muted' : 'Mic: On Air');
-        micBadge.className = state ? 'badge warn' : (isMuted ? 'badge warn' : 'badge ok');
+        syncHostMicBadge();
         statusMsg.textContent = state ? 'Phone paused the mic (app in background). Return here to resume.' : '';
-        notifyAllListeners({ type: 'status', muted: isMuted, interrupted: state });
+        notifyAllListeners({
+          type: 'status',
+          muted: isMuted || !gateIsOpen,
+          autoMuted: !isMuted && !gateIsOpen,
+          interrupted: state
+        });
       }
 
       async function recoverIfNeeded() {
@@ -1212,7 +1242,7 @@
       window.addEventListener('pageshow', recoverIfNeeded);
       window.addEventListener('online', recoverIfNeeded);
 
-      // ---------- Audio pipeline (immediate transitions, no fades) ----------
+      // ---------- Audio pipeline (immediate transitions, 5m auto-mute, 30m auto-end) ----------
 
       function applyFilterState() {
         const enabled = chkNoiseGate.checked;
@@ -1238,8 +1268,11 @@
         clearInterval(gateTimer);
         if (!detectorAnalyser) return;
         const buf = new Float32Array(detectorAnalyser.fftSize);
+        lastSoundAt = Date.now();
+        gateIsOpen = true;
+        wasAutoMuted = false;
 
-        const evaluateGate = () => {
+        const evaluateSilence = () => {
           if (!audioCtx || !gateGainNode || !detectorAnalyser) return;
           detectorAnalyser.getFloatTimeDomainData(buf);
 
@@ -1249,43 +1282,92 @@
           const db = rms > 0 ? 20 * Math.log10(rms) : -100;
           levelBadge.textContent = `Input: ${db <= -90 ? '-∞' : db.toFixed(0)} dB`;
 
-          const openThresh = Number(gateSlider.value);
-          const closeThresh = openThresh - CONFIG.NOISE_GATE_HYSTERESIS_DB;
+          const threshold = Number(gateSlider.value);
+          const now = Date.now();
 
-          if (chkNoiseGate.checked && !isMuted) {
-            const now = performance.now();
-            if (db >= openThresh) {
-              gateIsOpen = true;
-              holdUntil = now + CONFIG.GATE_HOLD_MS;
-            } else if (gateIsOpen && db >= closeThresh) {
-              holdUntil = now + CONFIG.GATE_HOLD_MS;
-            } else if (now > holdUntil) {
-              gateIsOpen = false;
+          // Any sound above threshold (while not manually muted) resets silence timers immediately
+          if (!isMuted && db >= threshold) {
+            lastSoundAt = now;
+          }
+
+          const silentMs = now - lastSoundAt;
+
+          // 30 minutes of continuous silence while live -> end broadcast immediately
+          if (isLive && silentMs >= CONFIG.SILENCE_END_MS) {
+            endBroadcast('Broadcast ended automatically after 30 minutes of silence.');
+            return;
+          }
+
+          const t = audioCtx.currentTime;
+          gateGainNode.gain.cancelScheduledValues(t);
+
+          if (isMuted) {
+            gateIsOpen = true;
+            gateGainNode.gain.setValueAtTime(1.0, t);
+            gateBadge.textContent = isLive
+              ? `Muted (end in ${formatCountdown(CONFIG.SILENCE_END_MS - silentMs)})`
+              : 'Silence: MUTED';
+            gateBadge.className = 'badge warn';
+            return;
+          }
+
+          if (chkNoiseGate.checked) {
+            // Auto-mute only after 5 continuous minutes of silence; unmute immediately on sound
+            gateIsOpen = silentMs < CONFIG.SILENCE_MUTE_MS;
+            gateGainNode.gain.setValueAtTime(gateIsOpen ? 1.0 : 0.0, t);
+
+            const isAutoMuted = !gateIsOpen;
+            if (isAutoMuted !== wasAutoMuted) {
+              wasAutoMuted = isAutoMuted;
+              syncHostMicBadge();
+              if (isLive) {
+                notifyAllListeners({
+                  type: 'status',
+                  muted: isAutoMuted,
+                  autoMuted: isAutoMuted,
+                  interrupted
+                });
+              }
             }
 
-            const t = audioCtx.currentTime;
-            gateGainNode.gain.cancelScheduledValues(t);
-            gateGainNode.gain.setValueAtTime(gateIsOpen ? 1.0 : 0.0, t);
-            gateBadge.textContent = gateIsOpen ? `Gate: OPEN (${openThresh} dB)` : `Gate: CLOSED (${openThresh} dB)`;
-            gateBadge.className = gateIsOpen ? 'badge ok' : 'badge';
+            if (gateIsOpen) {
+              gateBadge.textContent = silentMs >= 2000
+                ? `Gate: OPEN (mute in ${formatCountdown(CONFIG.SILENCE_MUTE_MS - silentMs)})`
+                : `Gate: OPEN (${threshold} dB)`;
+              gateBadge.className = 'badge ok';
+            } else {
+              gateBadge.textContent = isLive
+                ? `Gate: AUTO-MUTED (end in ${formatCountdown(CONFIG.SILENCE_END_MS - silentMs)})`
+                : 'Gate: AUTO-MUTED (5m silence)';
+              gateBadge.className = 'badge warn';
+            }
           } else {
-            gateIsOpen = !isMuted;
-            const t = audioCtx.currentTime;
-            gateGainNode.gain.cancelScheduledValues(t);
+            // Auto-mute bypassed, but 30-minute auto-end still protects live sessions
+            gateIsOpen = true;
             gateGainNode.gain.setValueAtTime(1.0, t);
-            gateBadge.textContent = isMuted ? 'Gate: MUTED' : 'Gate: BYPASSED';
+            if (wasAutoMuted) {
+              wasAutoMuted = false;
+              syncHostMicBadge();
+              if (isLive) {
+                notifyAllListeners({ type: 'status', muted: false, autoMuted: false, interrupted });
+              }
+            }
+            gateBadge.textContent = (isLive && silentMs >= 2000)
+              ? `Auto-Mute: Off (end in ${formatCountdown(CONFIG.SILENCE_END_MS - silentMs)})`
+              : 'Auto-Mute: Off';
             gateBadge.className = 'badge';
           }
         };
 
-        evaluateGate();
-        gateTimer = setInterval(evaluateGate, 25);
+        evaluateSilence();
+        gateTimer = setInterval(evaluateSilence, 25);
       }
 
       async function teardownAudioPipeline() {
         clearInterval(gateTimer);
         gateTimer = null;
-        gateIsOpen = false;
+        gateIsOpen = true;
+        wasAutoMuted = false;
         hostVisualizer.stop();
         if (broadcastStream) {
           broadcastStream.getTracks().forEach(t => t.stop());
@@ -1310,7 +1392,7 @@
         detectorAnalyser = null;
         interrupted = false;
         levelBadge.textContent = 'Input: -∞ dB';
-        gateBadge.textContent = `Gate: ${gateSlider.value} dB`;
+        gateBadge.textContent = `Silence: ${gateSlider.value} dB`;
         gateBadge.className = 'badge';
       }
 
@@ -1330,7 +1412,7 @@
         detectorAnalyser.fftSize = 1024;
 
         gateGainNode = audioCtx.createGain();
-        gateGainNode.gain.value = chkNoiseGate.checked ? 0.0 : 1.0;
+        gateGainNode.gain.value = 1.0; // Start open immediately (no startup silence or fade)
 
         inputGainNode = audioCtx.createGain();
         inputGainNode.gain.value = Math.pow(10, Number(gainSlider.value) / 20);
@@ -1354,12 +1436,12 @@
         const dest = audioCtx.createMediaStreamDestination();
 
         highpassNode.connect(lowpassNode);
-        lowpassNode.connect(detectorAnalyser); // Measures filtered mic BEFORE gate & gain
+        lowpassNode.connect(detectorAnalyser);
         lowpassNode.connect(gateGainNode);
         gateGainNode.connect(inputGainNode);
         inputGainNode.connect(limiterNode);
         limiterNode.connect(muteGainNode);
-        muteGainNode.connect(outputAnalyser);  // Visualizer shows ACTUAL gated + gained output
+        muteGainNode.connect(outputAnalyser);
         muteGainNode.connect(dest);
         muteGainNode.connect(monitorGainNode);
         monitorGainNode.connect(audioCtx.destination);
@@ -1369,7 +1451,7 @@
         await attachMic();
         await populateMicrophones();
         startGateLoop();
-        hostVisualizer.start(outputAnalyser, () => isMuted);
+        hostVisualizer.start(outputAnalyser, () => isMuted || !gateIsOpen);
       }
 
       async function stopMicTest() {
@@ -1378,8 +1460,7 @@
         await teardownAudioPipeline();
         btnMicTest.textContent = 'Test Mic';
         btnMicTest.className = 'btn-ghost';
-        micBadge.textContent = 'Mic: Idle';
-        micBadge.className = 'badge';
+        syncHostMicBadge();
         statusMsg.textContent = '';
       }
 
@@ -1396,8 +1477,7 @@
           isTestingMic = true;
           btnMicTest.textContent = 'Stop Mic Test';
           btnMicTest.className = 'btn-primary';
-          micBadge.textContent = 'Mic: Testing';
-          micBadge.className = 'badge ok';
+          syncHostMicBadge();
           statusMsg.textContent = 'Speak into the mic — waveform and dB meter are live.';
         } catch (err) {
           await teardownAudioPipeline();
@@ -1453,14 +1533,12 @@
         peer.on('open', () => {
           liveBadge.textContent = 'LIVE';
           liveBadge.className = 'badge live';
-          micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
-          micBadge.className = isMuted ? 'badge warn' : 'badge ok';
+          syncHostMicBadge();
           statusMsg.textContent = usingTurn
             ? ''
             : 'TURN relay unavailable — using STUN fallback (cellular listeners may fail).';
         });
 
-        // Phones drop the signaling WebSocket in the background; reconnect it.
         peer.on('disconnected', () => {
           if (isLive && peer && !peer.destroyed) { try { peer.reconnect(); } catch {} }
         });
@@ -1481,7 +1559,12 @@
             const call = peer.call(listenerId, broadcastStream);
             listeners.set(listenerId, { conn, call });
             updateListenerCount();
-            conn.send({ type: 'status', muted: isMuted, interrupted });
+            conn.send({
+              type: 'status',
+              muted: isMuted || !gateIsOpen,
+              autoMuted: !isMuted && !gateIsOpen,
+              interrupted
+            });
             call.on('close', cleanup);
             call.on('error', cleanup);
             if (call.peerConnection) {
@@ -1513,7 +1596,7 @@
         btnGoLive.disabled = true;
         statusMsg.textContent = 'Starting microphone…';
         try {
-          startKeepAlive();   // must run synchronously inside the tap gesture (iOS)
+          startKeepAlive();
 
           if (isTestingMic) await stopMicTest();
 
@@ -1549,7 +1632,8 @@
         }
       }
 
-      async function endBroadcast() {
+      async function endBroadcast(reason = '') {
+        if (!isLive && !peer) return;
         isLive = false;
         isMuted = false;
 
@@ -1567,7 +1651,7 @@
         }
 
         // Notify listeners immediately so they cut playback right away
-        notifyAllListeners({ type: 'ended' });
+        notifyAllListeners({ type: 'ended', reason });
 
         stopKeepAlive();
         interrupted = false;
@@ -1586,11 +1670,10 @@
 
         liveBadge.textContent = 'OFFLINE';
         liveBadge.className = 'badge';
-        micBadge.textContent = 'Mic: Idle';
-        micBadge.className = 'badge';
+        syncHostMicBadge();
         relayBadge.textContent = 'Relay: Standby';
         relayBadge.className = 'badge';
-        statusMsg.textContent = '';
+        statusMsg.textContent = typeof reason === 'string' ? reason : '';
 
         chkUnlockRoom.disabled = false;
         micSelect.disabled = false;
@@ -1609,18 +1692,34 @@
         const t = audioCtx.currentTime;
         muteGainNode.gain.cancelScheduledValues(t);
         muteGainNode.gain.setValueAtTime(isMuted ? 0.0 : 1.0, t);
+
+        if (!isMuted) {
+          // Resuming from manual mute resets silence timers and opens immediately
+          lastSoundAt = Date.now();
+          gateIsOpen = true;
+          wasAutoMuted = false;
+          if (gateGainNode) {
+            gateGainNode.gain.cancelScheduledValues(t);
+            gateGainNode.gain.setValueAtTime(1.0, t);
+          }
+        }
+
         btnMute.textContent = isMuted ? 'UNMUTE MIC (RESUME)' : 'MUTE MIC (HANDOFF)';
         btnMute.className = isMuted ? 'btn-ok' : 'btn-warn';
-        micBadge.textContent = isMuted ? 'Mic: Muted' : 'Mic: On Air';
-        micBadge.className = isMuted ? 'badge warn' : 'badge ok';
-        notifyAllListeners({ type: 'status', muted: isMuted, interrupted });
+        syncHostMicBadge();
+        notifyAllListeners({
+          type: 'status',
+          muted: isMuted,
+          autoMuted: false,
+          interrupted
+        });
       }
 
       gainSlider.addEventListener('input', applyGainFromSlider);
 
       gateSlider.addEventListener('input', () => {
         gateValueLabel.textContent = `${gateSlider.value} dB`;
-        if (!audioCtx) gateBadge.textContent = `Gate: ${gateSlider.value} dB`;
+        if (!audioCtx) gateBadge.textContent = `Silence: ${gateSlider.value} dB`;
       });
 
       chkNoiseGate.addEventListener('change', applyFilterState);
@@ -1666,7 +1765,7 @@
       });
 
       btnGoLive.addEventListener('click', goLive);
-      btnEndLive.addEventListener('click', endBroadcast);
+      btnEndLive.addEventListener('click', () => endBroadcast());
       btnMute.addEventListener('click', toggleMute);
 
       btnCopyLink.addEventListener('click', async () => {
@@ -1684,7 +1783,7 @@
       applyGainFromSlider();
       applyFilterState();
       gateValueLabel.textContent = `${gateSlider.value} dB`;
-      gateBadge.textContent = `Gate: ${gateSlider.value} dB`;
+      gateBadge.textContent = `Silence: ${gateSlider.value} dB`;
       populateMicrophones();
       hostVisualizer.drawIdle();
     }
@@ -1831,7 +1930,6 @@
 
         dataConn = peer.connect(hostPeerId, { reliable: true });
 
-        // Watchdog: if cellular ICE negotiation stalls silently, restart with fresh TURN credentials
         connectWatchdog = setTimeout(() => {
           if (!dataConn || !dataConn.open) {
             setStatus('WAITING', 'warn', 'Connection timed out. Refreshing relay…');
@@ -1847,7 +1945,7 @@
           if (msg?.type === 'ended') {
             stopRemoteAudioImmediate();
             if (activeCall) { try { activeCall.close(); } catch {} activeCall = null; }
-            setStatus('OFFLINE', '', 'Broadcast ended. Waiting for next session…');
+            setStatus('OFFLINE', '', msg.reason || 'Broadcast ended. Waiting for next session…');
             scheduleReconnect();
             return;
           }
@@ -1855,7 +1953,13 @@
             if (msg.interrupted) {
               setStatus('STANDBY', 'warn', 'Broadcaster switched apps. Audio will resume shortly.');
             } else if (msg.muted) {
-              setStatus('STANDBY', 'warn', 'Broadcaster microphone is muted (speaker handoff).');
+              setStatus(
+                'STANDBY',
+                'warn',
+                msg.autoMuted
+                  ? 'Broadcaster mic auto-muted after 5 minutes of silence.'
+                  : 'Broadcaster microphone is muted (speaker handoff).'
+              );
             } else {
               setStatus('LIVE', 'ok', 'Receiving live broadcast audio.');
             }
